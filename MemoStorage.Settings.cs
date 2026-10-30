@@ -148,22 +148,25 @@ namespace sumi
             {
                 if (File.Exists(SettingsPath))
                 {
-                    var lines = File.ReadAllLines(SettingsPath, Utf8NoBom);
-                    foreach (var line in lines)
+                    using var reader = new StreamReader(SettingsPath, Utf8NoBom);
+                    string? line;
+                    while ((line = reader.ReadLine()) != null)
                     {
-                        if (string.IsNullOrWhiteSpace(line)) continue;
-                        var parts = line.Split('=', 2);
-                        if (parts.Length == 2)
-                        {
-                            string key = parts[0].Trim();
-                            string val = parts[1].Trim();
+                        ReadOnlySpan<char> span = line.AsSpan().Trim();
+                        if (span.IsEmpty) continue;
+
+                        int eqIdx = span.IndexOf('=');
+                        if (eqIdx < 0) continue;
+
+                        ReadOnlySpan<char> key = span.Slice(0, eqIdx).Trim();
+                        ReadOnlySpan<char> val = span.Slice(eqIdx + 1).Trim();
                             switch (key)
                             {
                                 case "FontFamily":
-                                    FontFamily = val;
+                                    FontFamily = val.ToString();
                                     break;
                                 case "FontWeight":
-                                    FontWeight = val;
+                                    FontWeight = val.ToString();
                                     break;
                                 case "FontSize":
                                     if (double.TryParse(val, out double fs) && double.IsFinite(fs)) FontSize = Math.Clamp(fs, 10, 36);
@@ -181,13 +184,13 @@ namespace sumi
                                     if (bool.TryParse(val, out bool alwaysOnTop)) IsAlwaysOnTop = alwaysOnTop;
                                     break;
                                 case "QuitHotKey":
-                                    QuitHotKey = val;
+                                    QuitHotKey = val.ToString();
                                     break;
                                 case "LaunchHotKey":
-                                    LaunchHotKey = val;
+                                    LaunchHotKey = val.ToString();
                                     break;
                                 case "LastNoteId":
-                                    LastNoteId = val;
+                                    LastNoteId = val.ToString();
                                     break;
                                 case "IsSidebarPinned":
                                     if (bool.TryParse(val, out bool pinned)) IsSidebarPinned = pinned;
@@ -208,16 +211,16 @@ namespace sumi
                                     if (double.TryParse(val, out double rw) && double.IsFinite(rw)) RightSidebarWidth = Math.Clamp(rw, 200, 600);
                                     break;
                                 case "LastSidebarView":
-                                    LastSidebarView = val;
+                                    LastSidebarView = val.ToString();
                                     break;
                                 case "LastRightSidebarView":
-                                    LastRightSidebarView = val;
+                                    LastRightSidebarView = val.ToString();
                                     break;
                                 case "LastSelectedTag":
-                                    LastSelectedTag = val;
+                                    LastSelectedTag = val.ToString();
                                     break;
                                 case "LastSelectedRightTag":
-                                    LastSelectedRightTag = val;
+                                    LastSelectedRightTag = val.ToString();
                                     break;
                                 case "RecentNotesCount":
                                     if (int.TryParse(val, out int rnc)) RecentNotesCount = Math.Clamp(rnc, 0, 10);
@@ -226,19 +229,19 @@ namespace sumi
                                     if (bool.TryParse(val, out bool sdb)) ShowDeleteButton = sdb;
                                     break;
                                 case "AiApiKeyProtected":
-                                    AiApiKey = SecretProtection.Unprotect(val);
+                                    AiApiKey = SecretProtection.Unprotect(val.ToString());
                                     break;
                                 case "AiApiKey":
                                     // Legacy plaintext setting. It is read for migration only;
                                     // all subsequent writes use DPAPI-protected storage.
                                     if (string.IsNullOrEmpty(AiApiKey))
                                     {
-                                        AiApiKey = val;
-                                        legacyApiKeyFound = !string.IsNullOrWhiteSpace(val);
+                                        string apiKeyStr = val.ToString(); AiApiKey = apiKeyStr;
+                                        legacyApiKeyFound = !string.IsNullOrWhiteSpace(apiKeyStr);
                                     }
                                     break;
                                 case "AiModelName":
-                                    AiModelName = val;
+                                    AiModelName = val.ToString();
                                     break;
                                 case "AiTemperature":
                                     if (double.TryParse(val, out double temp) && double.IsFinite(temp)) AiTemperature = Math.Clamp(temp, 0, 2);
@@ -247,10 +250,9 @@ namespace sumi
                                     if (int.TryParse(val, out int tokens)) AiMaxTokens = Math.Clamp(tokens, 1, 32768);
                                     break;
                                 case "AiSystemPrompt":
-                                    AiSystemPrompt = val.Replace("\\n", "\n");
+                                    AiSystemPrompt = val.ToString().Replace("\\n", "\n");
                                     break;
                             }
-                        }
                     }
                 }
             }

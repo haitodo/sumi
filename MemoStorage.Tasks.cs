@@ -32,8 +32,8 @@ namespace sumi
             {
                 try
                 {
-                    string json = File.ReadAllText(tasksFile, Utf8NoBom);
-                    var items = JsonSerializer.Deserialize(json, TaskJsonContext.Default.ListTaskItem);
+                    using var fs = new FileStream(tasksFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    var items = JsonSerializer.Deserialize(fs, TaskJsonContext.Default.ListTaskItem);
                     if (items != null)
                     {
                         lock (note.Tasks)
@@ -70,8 +70,6 @@ namespace sumi
                 string tasksFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks");
                 string tempFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks.{Guid.NewGuid():N}.tmp");
 
-                string json = JsonSerializer.Serialize(tasks, TaskJsonContext.Default.ListTaskItem);
-
                 int maxRetries = 5;
                 int delayMs = 100;
                 for (int i = 0; i < maxRetries; i++)
@@ -79,10 +77,8 @@ namespace sumi
                     try
                     {
                         using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-                        using (var writer = new StreamWriter(fs, Utf8NoBom))
                         {
-                            await writer.WriteAsync(json);
-                            await writer.FlushAsync();
+                            await JsonSerializer.SerializeAsync(fs, tasks, TaskJsonContext.Default.ListTaskItem).ConfigureAwait(false);
                             fs.Flush(true);
                         }
 
@@ -130,8 +126,6 @@ namespace sumi
                 string tasksFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks");
                 string tempFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks.{Guid.NewGuid():N}.tmp");
 
-                string json = JsonSerializer.Serialize(tasks, TaskJsonContext.Default.ListTaskItem);
-
                 int maxRetries = 5;
                 int delayMs = 100;
                 for (int i = 0; i < maxRetries; i++)
@@ -139,10 +133,8 @@ namespace sumi
                     try
                     {
                         using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: false))
-                        using (var writer = new StreamWriter(fs, Utf8NoBom))
                         {
-                            writer.Write(json);
-                            writer.Flush();
+                            JsonSerializer.Serialize(fs, tasks, TaskJsonContext.Default.ListTaskItem);
                             fs.Flush(true);
                         }
 

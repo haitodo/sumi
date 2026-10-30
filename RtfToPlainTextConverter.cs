@@ -1,5 +1,8 @@
 using System;
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace sumi
@@ -11,27 +14,68 @@ namespace sumi
     [Obsolete("Use UI thread ITextDocument APIs for Rich Text editing operations. Use this only for background plain text extraction if necessary.", false)]
     public static class RtfToPlainTextConverter
     {
+        // エンコーディングの取得オーバーヘッドを削減するためのスレッドセーフなキャッシュ
+        private static readonly ConcurrentDictionary<int, Encoding> EncodingCache = new();
+
+        private static Encoding GetCachedEncoding(int codePage)
+        {
+            return EncodingCache.GetOrAdd(codePage, cp =>
+            {
+                try
+                {
+                    return Encoding.GetEncoding(cp);
+                }
+                catch
+                {
+                    return Encoding.UTF8;
+                }
+            });
+        }
+
+        private static int HexVal(char c)
+        {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        }
+
+        private static bool TryHexToByte(char c1, char c2, out byte result)
+        {
+            int h1 = HexVal(c1);
+            int h2 = HexVal(c2);
+            if (h1 >= 0 && h2 >= 0)
+            {
+                result = (byte)((h1 << 4) | h2);
+                return true;
+            }
+            result = 0;
+            return false;
+        }
+
         public static string ConvertRtfToPlainText(string rtf)
         {
             if (string.IsNullOrEmpty(rtf)) return string.Empty;
-            if (!rtf.StartsWith("{\\rtf")) return rtf; // RTF形式でない場合はプレーンテキストとして扱う
+            if (!rtf.StartsWith("{\\rtf", StringComparison.Ordinal)) return rtf; // RTF形式でない場合はプレーンテキストとして扱う
 
+            ReadOnlySpan<char> span = rtf.AsSpan();
             var sb = new StringBuilder(rtf.Length / 2); // おおよそのバッファサイズ
-            int len = rtf.Length;
+            int len = span.Length;
             int i = 0;
 
             // 無視グループ（フォント情報、カラー情報、メタデータなど）の管理用スタック
             var ignoreStack = new Stack<bool>();
             bool currentIgnore = false;
 
-             // Unicodeプレースホルダーの文字数カウント（デフォルトは1）
+            // Unicodeプレースホルダーの文字数カウント（デフォルトは1）
             int ucValue = 1;
             var ucStack = new Stack<int>();
             int codePage = 932; // デフォルトは Shift-JIS / CP932
+            Span<byte> stackBuffer = stackalloc byte[64];
 
             while (i < len)
             {
-                char c = rtf[i];
+                char c = span[i];
 
                 if (c == '{')
                 {
@@ -41,19 +85,15 @@ namespace sumi
                 }
                 else if (c == '}')
                 {
-                    if (ignoreStack.Count > 0) currentIgnore = ignoreStack.Pop();
-                    else currentIgnore = false;
-
-                    if (ucStack.Count > 0) ucValue = ucStack.Pop();
-                    else ucValue = 1;
-
+                    currentIgnore = ignoreStack.Count > 0 && ignoreStack.Pop();
+                    ucValue = ucStack.Count > 0 ? ucStack.Pop() : 1;
                     i++;
                 }
                 else if (c == '\\')
                 {
                     i++;
                     if (i >= len) break;
-                    char next = rtf[i];
+                    char next = span[i];
 
                     // 特殊なエスケープ（バックスラッシュ、波括弧）
                     if (next == '\\' || next == '{' || next == '}')
@@ -68,34 +108,34 @@ namespace sumi
                     {
                         // コントロールワード（アルファベット）またはコントロールシンボル（記号）の読み込み
                         int start = i;
-                        bool isSymbol = !char.IsLetter(rtf[i]);
-                        string word;
+                        bool isSymbol = !char.IsLetter(span[i]);
+                        ReadOnlySpan<char> word;
                         if (!isSymbol)
                         {
-                            while (i < len && char.IsLetter(rtf[i]))
+                            while (i < len && char.IsLetter(span[i]))
                             {
                                 i++;
                             }
-                            word = rtf.Substring(start, i - start);
+                            word = span.Slice(start, i - start);
                         }
                         else
                         {
-                            word = rtf.Substring(start, 1);
+                            word = span.Slice(start, 1);
                             i++;
                         }
 
                         // オプションのパラメータ読み込み（コントロールシンボルはパラメータを持たない）
                         bool hasParam = false;
                         int paramValue = 0;
-                        if (!isSymbol && i < len && (rtf[i] == '-' || char.IsDigit(rtf[i])))
+                        if (!isSymbol && i < len && (span[i] == '-' || char.IsDigit(span[i])))
                         {
                             int paramStart = i;
-                            if (rtf[i] == '-') i++;
-                            while (i < len && char.IsDigit(rtf[i]))
+                            if (span[i] == '-') i++;
+                            while (i < len && char.IsDigit(span[i]))
                             {
                                 i++;
                             }
-                            if (int.TryParse(rtf.Substring(paramStart, i - paramStart), out int pVal))
+                            if (int.TryParse(span.Slice(paramStart, i - paramStart), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pVal))
                             {
                                 paramValue = pVal;
                                 hasParam = true;
@@ -103,123 +143,150 @@ namespace sumi
                         }
 
                         // コントロールワード直後のスペース1文字は区切り文字として無視される
-                        if (i < len && rtf[i] == ' ')
+                        if (i < len && span[i] == ' ')
                         {
                             i++;
                         }
 
-                        // コントロールワードに応じた処理
-                        if (word == "fonttbl" || word == "colortbl" || word == "stylesheet" || word == "info" || word == "generator" || word == "themeData")
+                        // コントロールワードに応じた処理（ReadOnlySpan<char> のパターンマッチで高速分岐）
+                        switch (word)
                         {
-                            currentIgnore = true;
-                        }
-                        else if (word == "ansicpg")
-                        {
-                            if (hasParam)
-                            {
-                                codePage = paramValue;
-                            }
-                        }
-                        else if (word == "par" || word == "line" || word == "row")
-                        {
-                            if (!currentIgnore)
-                            {
-                                sb.AppendLine();
-                            }
-                        }
-                        else if (word == "cell")
-                        {
-                            if (!currentIgnore)
-                            {
-                                sb.Append("\t"); // セルの区切りをタブ文字に変換
-                            }
-                        }
-                        else if (word == "uc")
-                        {
-                            if (hasParam)
-                            {
-                                ucValue = paramValue;
-                            }
-                        }
-                        else if (word == "u")
-                        {
-                            if (!currentIgnore)
-                            {
-                                // Unicode文字コードの復元（負数は16ビット符号付きとして扱うため、明示的にキャスト）
-                                char uniChar = (char)(ushort)(short)paramValue;
-                                sb.Append(uniChar);
-                            }
+                            case "fonttbl":
+                            case "colortbl":
+                            case "stylesheet":
+                            case "info":
+                            case "generator":
+                            case "themeData":
+                                currentIgnore = true;
+                                break;
 
-                            // 指定された文字数分、直後のプレースホルダー文字（通常は '?'）をスキップする
-                            for (int skip = 0; skip < ucValue && i < len; skip++)
-                            {
-                                if (rtf[i] == '\\')
+                            case "ansicpg":
+                                if (hasParam)
                                 {
-                                    i++;
-                                    if (i < len && rtf[i] == '\'')
+                                    codePage = paramValue;
+                                }
+                                break;
+
+                            case "par":
+                            case "line":
+                            case "row":
+                                if (!currentIgnore)
+                                {
+                                    sb.AppendLine();
+                                }
+                                break;
+
+                            case "cell":
+                                if (!currentIgnore)
+                                {
+                                    sb.Append('\t'); // セルの区切りをタブ文字に変換
+                                }
+                                break;
+
+                            case "uc":
+                                if (hasParam)
+                                {
+                                    ucValue = paramValue;
+                                }
+                                break;
+
+                            case "u":
+                                if (!currentIgnore)
+                                {
+                                    // Unicode文字コードの復元（負数は16ビット符号付きとして扱うため、明示的にキャスト）
+                                    char uniChar = (char)(ushort)(short)paramValue;
+                                    sb.Append(uniChar);
+                                }
+
+                                // 指定された文字数分、直後のプレースホルダー文字（通常は '?'）をスキップする
+                                for (int skip = 0; skip < ucValue && i < len; skip++)
+                                {
+                                    if (span[i] == '\\')
                                     {
-                                        i += 3; // \'hh をスキップ
+                                        i++;
+                                        if (i < len && span[i] == '\'')
+                                        {
+                                            i += 3; // \'hh をスキップ
+                                        }
+                                        else
+                                        {
+                                            i++; // 通常のエスケープ文字をスキップ
+                                        }
                                     }
                                     else
                                     {
-                                        i++; // 通常のエスケープ文字をスキップ
+                                        i++;
                                     }
                                 }
-                                else
-                                {
-                                    i++;
-                                }
-                            }
-                        }
-                        else if (word == "'")
-                        {
-                            // 16進数文字コードエスケープ (\'hh)
-                            var byteList = new List<byte>();
-                            if (i + 1 < len)
-                            {
-                                string hex = rtf.Substring(i, 2);
-                                try
-                                {
-                                    byteList.Add(Convert.ToByte(hex, 16));
-                                }
-                                catch
-                                {
-                                    // デコード失敗時は無視
-                                }
-                                i += 2;
-                            }
+                                break;
 
-                            // 後続する連続の \'hh を先読みして一括で取得（マルチバイト文字デコードのため）
-                            while (i + 3 < len && rtf[i] == '\\' && rtf[i + 1] == '\'')
-                            {
-                                string hex = rtf.Substring(i + 2, 2);
-                                try
-                                {
-                                    byteList.Add(Convert.ToByte(hex, 16));
-                                    i += 4;
-                                }
-                                catch
-                                {
-                                    break;
-                                }
-                            }
+                            case "'":
+                                // 16進数文字コードエスケープ (\'hh)
+                                byte[]? rentedBuffer = null;
+                                int byteCount = 0;
 
-                            if (byteList.Count > 0 && !currentIgnore)
-                            {
-                                try
+                                if (i + 1 < len && TryHexToByte(span[i], span[i + 1], out byte firstByte))
                                 {
-                                    string decoded = Encoding.GetEncoding(codePage).GetString(byteList.ToArray());
-                                    sb.Append(decoded);
+                                    stackBuffer[byteCount++] = firstByte;
+                                    i += 2;
                                 }
-                                catch
+
+                                // 後続する連続の \'hh を先読みして一括で取得（マルチバイト文字デコードのため）
+                                while (i + 3 < len && span[i] == '\\' && span[i + 1] == '\'')
                                 {
-                                    // 指定されたエンコーディングでのデコードに失敗した場合はそのまま各バイトを文字としてキャストしてフォールバック
-                                    foreach (byte b in byteList)
+                                    if (TryHexToByte(span[i + 2], span[i + 3], out byte nextByte))
                                     {
-                                        sb.Append((char)b);
+                                        if (byteCount < stackBuffer.Length)
+                                        {
+                                            stackBuffer[byteCount++] = nextByte;
+                                        }
+                                        else
+                                        {
+                                            rentedBuffer ??= ArrayPool<byte>.Shared.Rent(256);
+                                            if (byteCount == stackBuffer.Length)
+                                            {
+                                                stackBuffer.CopyTo(rentedBuffer);
+                                            }
+                                            if (byteCount < rentedBuffer.Length)
+                                            {
+                                                rentedBuffer[byteCount++] = nextByte;
+                                            }
+                                        }
+                                        i += 4;
+                                    }
+                                    else
+                                    {
+                                        break;
                                     }
                                 }
-                            }
+
+                                if (byteCount > 0 && !currentIgnore)
+                                {
+                                    ReadOnlySpan<byte> bytesToDecode = rentedBuffer != null
+                                        ? rentedBuffer.AsSpan(0, byteCount)
+                                        : stackBuffer.Slice(0, byteCount);
+
+                                    try
+                                    {
+                                        Encoding encoding = GetCachedEncoding(codePage);
+                                        string decoded = encoding.GetString(bytesToDecode);
+                                        sb.Append(decoded);
+                                    }
+                                    catch
+                                    {
+                                        // 指定されたエンコーディングでのデコードに失敗した場合はそのまま各バイトを文字としてキャストしてフォールバック
+                                        for (int bIdx = 0; bIdx < bytesToDecode.Length; bIdx++)
+                                        {
+                                            sb.Append((char)bytesToDecode[bIdx]);
+                                        }
+                                    }
+                                }
+
+                                if (rentedBuffer != null)
+                                {
+                                    ArrayPool<byte>.Shared.Return(rentedBuffer);
+                                }
+                                break;
                         }
                     }
                 }

@@ -22,6 +22,15 @@ namespace sumi
         private List<int> _matchStartPositions = new();
         private int _currentMatchIndex = -1;
 
+        // WinUI3のProtectedCursorリフレクション呼び出しをキャッシュしてGCアロケーションと探索コストを排除
+        private static readonly System.Reflection.PropertyInfo? ProtectedCursorProp =
+            typeof(UIElement).GetProperty("ProtectedCursor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
+        private static void SetElementProtectedCursor(UIElement element, Microsoft.UI.Input.InputCursor? cursor)
+        {
+            ProtectedCursorProp?.SetValue(element, cursor);
+        }
+
         private void FindReplacePanel_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
             var properties = e.GetCurrentPoint(sender as UIElement).Properties;
@@ -81,13 +90,8 @@ namespace sumi
         {
             if (sender is UIElement el)
             {
-                // WinUI3のProtectedCursorはprotectedのためリフレクション経由でリセット
-                typeof(UIElement).InvokeMember(
-                    "ProtectedCursor",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.SetProperty,
-                    null,
-                    el,
-                    new object?[] { null });
+                // キャッシュされたリフレクションプロパティ経由でリセット
+                SetElementProtectedCursor(el, null);
             }
         }
 
@@ -108,13 +112,8 @@ namespace sumi
                 }
 
                 var cursor = isInteractive ? null : Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeAll);
-                // WinUI3のProtectedCursorはprotectedのためリフレクション経由で設定
-                typeof(UIElement).InvokeMember(
-                    "ProtectedCursor",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.SetProperty,
-                    null,
-                    el,
-                    new object?[] { cursor });
+                // キャッシュされたリフレクションプロパティ経由で設定
+                SetElementProtectedCursor(el, cursor);
             }
         }
 

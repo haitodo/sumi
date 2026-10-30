@@ -75,19 +75,11 @@ namespace sumi
             // 1. "All Notes" item
             AddSidebarTagItem(container, "All Notes", string.Empty, activeTagFilter == string.Empty, isRight: isRight);
 
-            // 2. "Untagged" item
-            int untaggedCount = 0;
-            lock (MemoStorage.Notes)
-            {
-                foreach (var note in MemoStorage.Notes)
-                {
-                    if (note.Tags.Count == 0) untaggedCount++;
-                }
-            }
+            // 2. "Untagged" item and tag statistics
+            var (allTags, tagCounts, untaggedCount) = MemoStorage.GetTagStatistics();
             AddSidebarTagItem(container, "タグなし", "Untagged", activeTagFilter == "Untagged", untaggedCount, isRight);
 
             // 3. Regular tags
-            var allTags = MemoStorage.GetAllTags();
             foreach (var tag in allTags)
             {
                 if (!string.IsNullOrEmpty(tagQuery) && !tag.Contains(tagQuery, StringComparison.OrdinalIgnoreCase))
@@ -95,15 +87,7 @@ namespace sumi
                     continue;
                 }
 
-                int tagNoteCount = 0;
-                lock (MemoStorage.Notes)
-                {
-                    foreach (var note in MemoStorage.Notes)
-                    {
-                        if (note.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) tagNoteCount++;
-                    }
-                }
-
+                int tagNoteCount = tagCounts.TryGetValue(tag, out int c) ? c : 0;
                 AddSidebarTagItem(container, "# " + tag, tag, activeTagFilter == tag, tagNoteCount, isRight);
             }
         }
@@ -328,8 +312,9 @@ namespace sumi
             }
 
             if (currentNote == null) return;
-
             var allTags = MemoStorage.GetAllTags();
+
+
             foreach (var tag in allTags)
             {
                 var isChecked = currentNote.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase);

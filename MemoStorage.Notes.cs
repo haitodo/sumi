@@ -47,8 +47,8 @@ namespace sumi
             {
                 if (!File.Exists(NotesJsonPath)) return false;
 
-                string json = File.ReadAllText(NotesJsonPath, Utf8NoBom);
-                var records = JsonSerializer.Deserialize(json, NoteMetadataJsonContext.Default.ListNoteMetadataRecord);
+                using var fs = new FileStream(NotesJsonPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var records = JsonSerializer.Deserialize(fs, NoteMetadataJsonContext.Default.ListNoteMetadataRecord);
                 if (records == null) return false;
 
                 lock (Notes)
@@ -107,9 +107,12 @@ namespace sumi
                     });
                 }
 
-                string json = JsonSerializer.Serialize(records, NoteMetadataJsonContext.Default.ListNoteMetadataRecord);
                 string tempPath = Path.Combine(FolderPath, $"notes.{Guid.NewGuid():N}.json.tmp");
-                File.WriteAllText(tempPath, json, Utf8NoBom);
+                using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096))
+                {
+                    JsonSerializer.Serialize(fs, records, NoteMetadataJsonContext.Default.ListNoteMetadataRecord);
+                    fs.Flush(true);
+                }
 
                 if (File.Exists(NotesJsonPath))
                 {
@@ -475,16 +478,27 @@ namespace sumi
             if (string.IsNullOrWhiteSpace(content))
                 return "Untitled";
 
-            using (var reader = new StringReader(content))
+            // ReadOnlySpan<char> を用いて StringReader や中間文字列のヒープ割り当てを排除
+            ReadOnlySpan<char> span = content.AsSpan();
+            int start = 0;
+            while (start < span.Length)
             {
-                string? line;
-                while ((line = reader.ReadLine()) != null)
+                int nextNewline = span.Slice(start).IndexOfAny('\r', '\n');
+                ReadOnlySpan<char> line = nextNewline >= 0
+                    ? span.Slice(start, nextNewline)
+                    : span.Slice(start);
+
+                ReadOnlySpan<char> trimmed = line.Trim();
+                if (!trimmed.IsEmpty)
                 {
-                    // 先頭にある空行や空白行をスキップし、最初に現れた有効な文字列をタイトルにする
-                    if (!string.IsNullOrWhiteSpace(line))
-                    {
-                        return line.Trim();
-                    }
+                    return trimmed.ToString();
+                }
+
+                if (nextNewline < 0) break;
+                start += nextNewline + 1;
+                if (start < span.Length && span[start - 1] == '\r' && span[start] == '\n')
+                {
+                    start++;
                 }
             }
             return "Untitled";

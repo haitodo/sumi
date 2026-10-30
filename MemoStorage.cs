@@ -86,24 +86,43 @@ namespace sumi
         }
 
         /// <summary>
-        /// 全メモから重複のないソート済みのタグ一覧を取得します。
+        /// 全メモを1回走査して、全タグ一覧（ソート済み）、各タグに属するメモ数、およびタグなしメモ数を一括で集計します。
         /// </summary>
-        public static List<string> GetAllTags()
+        public static (List<string> SortedTags, Dictionary<string, int> TagCounts, int UntaggedCount) GetTagStatistics()
         {
-            var tagSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int untaggedCount = 0;
+
             lock (Notes)
             {
                 foreach (var note in Notes)
                 {
-                    foreach (var tag in note.Tags)
+                    var tags = note.Tags;
+                    if (tags.Count == 0)
                     {
-                        tagSet.Add(tag);
+                        untaggedCount++;
+                    }
+                    else
+                    {
+                        foreach (var tag in tags)
+                        {
+                            counts[tag] = counts.TryGetValue(tag, out int c) ? c + 1 : 1;
+                        }
                     }
                 }
             }
-            var sortedTags = new List<string>(tagSet);
+
+            var sortedTags = new List<string>(counts.Keys);
             sortedTags.Sort(StringComparer.OrdinalIgnoreCase);
-            return sortedTags;
+            return (sortedTags, counts, untaggedCount);
+        }
+
+        /// <summary>
+        /// 全メモから重複のないソート済みのタグ一覧を取得します。
+        /// </summary>
+        public static List<string> GetAllTags()
+        {
+            return GetTagStatistics().SortedTags;
         }
     }
 }

@@ -471,14 +471,22 @@ namespace sumi
             return new NoteItemViewModel(note.Id, note.Title, subtitle, note.IsPinned, isCurrent, isHighlighted);
         }
 
-        private void PopulateNotesList(string filter = "")
+        private void PopulateNoteListSections(
+            string filter,
+            string tagFilter,
+            ItemsControl? recentListView,
+            ItemsControl? pinnedListView,
+            ItemsControl? notesListView,
+            FrameworkElement? recentSection,
+            FrameworkElement? pinnedSection,
+            FrameworkElement? notesSection)
         {
             var query = filter.Trim();
             var pinnedVMs = new List<NoteItemViewModel>();
             var normalVMs = new List<NoteItemViewModel>();
             var recentVMs = new List<NoteItemViewModel>();
 
-            List<NoteData> filteredNotes = GetFilteredNotes(query);
+            List<NoteData> filteredNotes = GetFilteredNotes(query, tagFilter);
 
             // Pinned/Notes 用に作成日時（Id）の数値降順でソート（順番が変わらないようにするため）
             filteredNotes.Sort(CompareNotesByIdDescending);
@@ -503,102 +511,69 @@ namespace sumi
                 }
             }
 
-            UpdateNoteListItemsSource(RecentListView, recentVMs);
-            UpdateNoteListItemsSource(PinnedListView, pinnedVMs);
-            UpdateNoteListItemsSource(NotesListView, normalVMs);
+            UpdateNoteListItemsSource(recentListView, recentVMs);
+            UpdateNoteListItemsSource(pinnedListView, pinnedVMs);
+            UpdateNoteListItemsSource(notesListView, normalVMs);
 
-            RecentSection.Visibility = (recentVMs.Count > 0 && MemoStorage.RecentNotesCount > 0) ? Visibility.Visible : Visibility.Collapsed;
-            PinnedSection.Visibility = pinnedVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            NotesSection.Visibility = normalVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (recentSection != null) recentSection.Visibility = (recentVMs.Count > 0 && MemoStorage.RecentNotesCount > 0) ? Visibility.Visible : Visibility.Collapsed;
+            if (pinnedSection != null) pinnedSection.Visibility = pinnedVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (notesSection != null) notesSection.Visibility = normalVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void PopulateNotesList(string filter = "")
+        {
+            PopulateNoteListSections(
+                filter,
+                "",
+                RecentListView,
+                PinnedListView,
+                NotesListView,
+                RecentSection,
+                PinnedSection,
+                NotesSection);
         }
 
         private void PopulateSidebarNotesList(string filter = "")
         {
-            var query = filter.Trim();
-            var pinnedVMs = new List<NoteItemViewModel>();
-            var normalVMs = new List<NoteItemViewModel>();
-            var recentVMs = new List<NoteItemViewModel>();
-
-            List<NoteData> filteredNotes = GetFilteredNotes(query, _activeLeftTagFilter);
-
-            // Pinned/Notes 用に作成日時（Id）の数値降順でソート（順番が変わらないようにするため）
-            filteredNotes.Sort(CompareNotesByIdDescending);
-
-            foreach (var note in filteredNotes)
-            {
-                var vm = CreateNoteItemViewModel(note);
-
-                if (note.IsPinned) pinnedVMs.Add(vm);
-                else normalVMs.Add(vm);
-            }
-
-            // Recent 用に LastOpened 降順でソート
-            if (MemoStorage.RecentNotesCount > 0)
-            {
-                var recentNotes = new List<NoteData>(filteredNotes);
-                recentNotes.Sort((a, b) => b.LastOpened.CompareTo(a.LastOpened));
-                foreach (var note in recentNotes.Take(MemoStorage.RecentNotesCount))
-                {
-                    var vm = CreateNoteItemViewModel(note);
-                    recentVMs.Add(vm);
-                }
-            }
-
-            UpdateNoteListItemsSource(SidebarRecentListView, recentVMs);
-            UpdateNoteListItemsSource(SidebarPinnedListView, pinnedVMs);
-            UpdateNoteListItemsSource(SidebarNotesListView, normalVMs);
-
-            if (SidebarRecentSection != null) SidebarRecentSection.Visibility = (recentVMs.Count > 0 && MemoStorage.RecentNotesCount > 0) ? Visibility.Visible : Visibility.Collapsed;
-            if (SidebarPinnedSection != null) SidebarPinnedSection.Visibility = pinnedVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (SidebarNotesSection != null) SidebarNotesSection.Visibility = normalVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        public void RefreshAllNotesLists()
-        {
-            PopulateNotesList(NoteSearchBox != null ? NoteSearchBox.Text : "");
-            PopulateSidebarNotesList(SidebarNoteSearchBox != null ? SidebarNoteSearchBox.Text : "");
-            PopulateRightSidebarNotesList(RightSidebarNoteSearchBox != null ? RightSidebarNoteSearchBox.Text : "");
+            PopulateNoteListSections(
+                filter,
+                _activeLeftTagFilter,
+                SidebarRecentListView,
+                SidebarPinnedListView,
+                SidebarNotesListView,
+                SidebarRecentSection,
+                SidebarPinnedSection,
+                SidebarNotesSection);
         }
 
         private void PopulateRightSidebarNotesList(string filter = "")
         {
-            var query = filter.Trim();
-            var pinnedVMs = new List<NoteItemViewModel>();
-            var normalVMs = new List<NoteItemViewModel>();
-            var recentVMs = new List<NoteItemViewModel>();
+            PopulateNoteListSections(
+                filter,
+                _activeRightTagFilter,
+                RightSidebarRecentListView,
+                RightSidebarPinnedListView,
+                RightSidebarNotesListView,
+                RightSidebarRecentSection,
+                RightSidebarPinnedSection,
+                RightSidebarNotesSection);
+        }
 
-            List<NoteData> filteredNotes = GetFilteredNotes(query, _activeRightTagFilter);
-
-            // Pinned/Notes 用に作成日時（Id）の数値降順でソート（順番が変わらないようにするため）
-            filteredNotes.Sort(CompareNotesByIdDescending);
-
-            foreach (var note in filteredNotes)
+        public void RefreshAllNotesLists()
+        {
+            // 表示されているビューのみ更新し、非表示のリストに対する無駄な全件走査・要素生成を抑制
+            if (NotesFlyout != null && NotesFlyout.IsOpen)
             {
-                var vm = CreateNoteItemViewModel(note);
-
-                if (note.IsPinned) pinnedVMs.Add(vm);
-                else normalVMs.Add(vm);
+                PopulateNotesList(NoteSearchBox?.Text ?? "");
             }
-
-            // Recent 用に LastOpened 降順でソート
-            if (MemoStorage.RecentNotesCount > 0)
+            if (_currentSidebarView == SidebarView.Notes && (SidebarSplitView?.IsPaneOpen == true || MemoStorage.IsSidebarPinned))
             {
-                var recentNotes = new List<NoteData>(filteredNotes);
-                recentNotes.Sort((a, b) => b.LastOpened.CompareTo(a.LastOpened));
-                foreach (var note in recentNotes.Take(MemoStorage.RecentNotesCount))
-                {
-                    var vm = CreateNoteItemViewModel(note);
-                    recentVMs.Add(vm);
-                }
+                PopulateSidebarNotesList(SidebarNoteSearchBox?.Text ?? "");
             }
-
-            UpdateNoteListItemsSource(RightSidebarRecentListView, recentVMs);
-            UpdateNoteListItemsSource(RightSidebarPinnedListView, pinnedVMs);
-            UpdateNoteListItemsSource(RightSidebarNotesListView, normalVMs);
-
-            if (RightSidebarRecentSection != null) RightSidebarRecentSection.Visibility = (recentVMs.Count > 0 && MemoStorage.RecentNotesCount > 0) ? Visibility.Visible : Visibility.Collapsed;
-            if (RightSidebarPinnedSection != null) RightSidebarPinnedSection.Visibility = pinnedVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (RightSidebarNotesSection != null) RightSidebarNotesSection.Visibility = normalVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_currentRightSidebarView == SidebarView.Notes && (RightSidebarSplitView?.IsPaneOpen == true || MemoStorage.IsRightSidebarPinned))
+            {
+                PopulateRightSidebarNotesList(RightSidebarNoteSearchBox?.Text ?? "");
+            }
         }
 
         private void RightSidebarNoteSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -681,9 +656,9 @@ namespace sumi
 
         private static int CompareNotesByIdDescending(NoteData a, NoteData b)
         {
-            if (long.TryParse(a.Id, out long aTicks) && long.TryParse(b.Id, out long bTicks))
+            if (a.NumericId != 0 && b.NumericId != 0)
             {
-                return bTicks.CompareTo(aTicks);
+                return b.NumericId.CompareTo(a.NumericId);
             }
             return string.Compare(b.Id, a.Id, StringComparison.Ordinal);
         }
