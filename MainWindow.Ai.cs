@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,6 +12,71 @@ namespace sumi
     public sealed partial class MainWindow : Window, IDisposable
     {
         private const int MaxAiInputCharacters = 20000;
+        private bool _isRewriteWholeDocument = false;
+
+        private string GetEditorPlainText()
+        {
+            if (MemoTextBox == null) return string.Empty;
+            MemoTextBox.Document.GetText(Microsoft.UI.Text.TextGetOptions.UseLf, out string plainText);
+            if (plainText.EndsWith("\r") || plainText.EndsWith("\n"))
+            {
+                plainText = plainText.Substring(0, plainText.Length - 1);
+            }
+            return plainText;
+        }
+
+        private static void CopyTextToClipboard(string text)
+        {
+            var dataPackage = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            dataPackage.SetText(text ?? string.Empty);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dataPackage);
+        }
+
+        private void InsertAiResultIntoEditor(string newText, bool replaceSelection, bool replaceWholeDocument)
+        {
+            if (MemoTextBox == null) return;
+            var doc = MemoTextBox.Document;
+            var selection = doc.Selection;
+
+            if (replaceWholeDocument)
+            {
+                int endPos = GetCaretEndPosition();
+                if (replaceSelection)
+                {
+                    var wholeRange = doc.GetRange(0, endPos);
+                    wholeRange.SetText(Microsoft.UI.Text.TextSetOptions.None, newText);
+                    ApplyEditorThemeToRange(0, wholeRange.EndPosition);
+                }
+                else
+                {
+                    string toInsert = endPos > 0 ? "\n" + newText : newText;
+                    var insertRange = doc.GetRange(endPos, endPos);
+                    insertRange.SetText(Microsoft.UI.Text.TextSetOptions.None, toInsert);
+                    ApplyEditorThemeToRange(endPos, insertRange.EndPosition);
+                }
+            }
+            else
+            {
+                if (replaceSelection)
+                {
+                    int start = Math.Min(selection.StartPosition, selection.EndPosition);
+                    selection.SetText(Microsoft.UI.Text.TextSetOptions.None, newText);
+                    ApplyEditorThemeToRange(start, selection.EndPosition);
+                }
+                else
+                {
+                    int insertPos = Math.Max(selection.StartPosition, selection.EndPosition);
+                    bool hasSelection = selection.StartPosition != selection.EndPosition;
+                    string toInsert = hasSelection ? "\n" + newText : newText;
+                    var insertRange = doc.GetRange(insertPos, insertPos);
+                    insertRange.SetText(Microsoft.UI.Text.TextSetOptions.None, toInsert);
+                    ApplyEditorThemeToRange(insertPos, insertRange.EndPosition);
+                    selection.SetRange(insertRange.EndPosition, insertRange.EndPosition);
+                }
+            }
+
+            MarkAsDirty();
+        }
 
         private void AiRewriteMenuFlyout_Opened(object sender, object e)
         {
@@ -26,13 +88,24 @@ namespace sumi
 
             if (!hasSelection)
             {
-                var warningItem = new MenuFlyoutItem
+                string fullText = GetEditorPlainText();
+                if (string.IsNullOrWhiteSpace(fullText))
                 {
-                    Text = "テキストを選択してください",
+                    var warningItem = new MenuFlyoutItem
+                    {
+                        Text = "テキストを選択または入力してください",
+                        IsEnabled = false
+                    };
+                    AiRewriteMenuFlyout.Items.Add(warningItem);
+                    return;
+                }
+
+                AiRewriteMenuFlyout.Items.Add(new MenuFlyoutItem
+                {
+                    Text = "対象: メモ全体",
                     IsEnabled = false
-                };
-                AiRewriteMenuFlyout.Items.Add(warningItem);
-                return;
+                });
+                AiRewriteMenuFlyout.Items.Add(new MenuFlyoutSeparator());
             }
 
             foreach (var item in MemoStorage.AiPrompts)
@@ -58,30 +131,38 @@ namespace sumi
                 AiRewriteDialogOverlay.Visibility = Visibility.Visible;
                 AiRewriteStopButton.Visibility = Visibility.Collapsed;
                 AiRewriteReplaceButton.IsEnabled = false;
+                AiRewriteAppendButton.IsEnabled = false;
+                AiRewriteCopyButton.IsEnabled = false;
                 AiRewriteAdjustButton.IsEnabled = false;
                 AiRewriteRegenButton.IsEnabled = false;
                 return;
             }
 
             string selectedText = MemoTextBox.Document.Selection.Text;
-            if (string.IsNullOrEmpty(selectedText))
+            bool hasSelection = !string.IsNullOrEmpty(selectedText);
+            string targetText = hasSelection ? selectedText : GetEditorPlainText();
+            _isRewriteWholeDocument = !hasSelection;
+
+            if (string.IsNullOrWhiteSpace(targetText))
             {
                 return;
             }
 
-            if (selectedText.Length > MaxAiInputCharacters)
+            if (targetText.Length > MaxAiInputCharacters)
             {
                 AiRewriteDialogStatusText.Text = "入力が長すぎます";
-                AiRewriteResultTextBox.Text = $"AIに送信できる選択範囲は {MaxAiInputCharacters:N0} 文字までです。範囲を短くして再試行してください。";
+                AiRewriteResultTextBox.Text = $"AIに送信できるテキストは {MaxAiInputCharacters:N0} 文字までです。範囲を短くして再試行してください。";
                 AiRewriteDialogOverlay.Visibility = Visibility.Visible;
                 AiRewriteStopButton.Visibility = Visibility.Collapsed;
                 AiRewriteReplaceButton.IsEnabled = false;
+                AiRewriteAppendButton.IsEnabled = false;
+                AiRewriteCopyButton.IsEnabled = false;
                 AiRewriteAdjustButton.IsEnabled = false;
                 AiRewriteRegenButton.IsEnabled = false;
                 return;
             }
 
-            _lastSelectedTextForRewrite = selectedText;
+            _lastSelectedTextForRewrite = targetText;
             _lastSelectedPromptForRewrite = promptText;
             _lastRewritePromptName = promptName;
 
@@ -90,7 +171,7 @@ namespace sumi
             {
                 _aiRewriteChatHistory.Add(new AiMessage { Role = "system", Content = MemoStorage.AiSystemPrompt });
             }
-            _aiRewriteChatHistory.Add(new AiMessage { Role = "user", Content = $"{promptText}\n\n対象テキスト:\n{selectedText}" });
+            _aiRewriteChatHistory.Add(new AiMessage { Role = "user", Content = $"{promptText}\n\n対象テキスト:\n{targetText}" });
 
             AiRewriteDialogStatusText.Text = $"「{promptName}」で実行中...";
             AiRewriteResultTextBox.Text = "AIが思考しています...";
@@ -110,98 +191,59 @@ namespace sumi
 
             AiRewriteStopButton.Visibility = Visibility.Visible;
             AiRewriteReplaceButton.IsEnabled = false;
+            AiRewriteAppendButton.IsEnabled = false;
+            AiRewriteCopyButton.IsEnabled = false;
             AiRewriteAdjustButton.IsEnabled = false;
             AiRewriteRegenButton.IsEnabled = false;
 
             try
             {
-                var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai/api/v1/chat/completions");
-                request.Headers.Add("Authorization", $"Bearer {MemoStorage.AiApiKey}");
-                request.Headers.Add("HTTP-Referer", "https://github.com/haitodo/sumi");
-                request.Headers.Add("X-Title", "sumi");
-
-                // Native AOT対応: 匿名型の代わりに具体的な型 + ソースジェネレーターコンテキストを使用
-                var requestBody = new AiRequestBody
-                {
-                    Model = MemoStorage.AiModelName,
-                    Messages = _aiRewriteChatHistory,
-                    Temperature = MemoStorage.AiTemperature,
-                    MaxTokens = MemoStorage.AiMaxTokens,
-                    Stream = true
-                };
-
-                string jsonBody = JsonSerializer.Serialize(requestBody, AiJsonContext.Default.AiRequestBody);
-                request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-
-                using var response = await _aiHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    string errorDetail = await response.Content.ReadAsStringAsync(token);
-                    this.DispatcherQueue.TryEnqueue(() =>
-                    {
-                        AiRewriteResultTextBox.Text = $"【APIエラー (ステータス: {response.StatusCode})】\n{errorDetail}";
-                        AiRewriteStopButton.Visibility = Visibility.Collapsed;
-                        AiRewriteReplaceButton.IsEnabled = false;
-                        AiRewriteAdjustButton.IsEnabled = true;
-                        AiRewriteRegenButton.IsEnabled = true;
-                    });
-                    return;
-                }
-
-                using var stream = await response.Content.ReadAsStreamAsync(token);
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-
                 bool isFirstChunk = true;
-                var accumulatedContent = new StringBuilder();
-
-                string? line;
-                while ((line = await reader.ReadLineAsync(token)) != null)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (line.StartsWith("data: "))
+                await AiService.StreamChatCompletionAsync(
+                    MemoStorage.AiApiKey,
+                    MemoStorage.AiModelName,
+                    _aiRewriteChatHistory,
+                    MemoStorage.AiTemperature,
+                    MemoStorage.AiMaxTokens,
+                    content =>
                     {
-                        string data = line.Substring(6).Trim();
-                        if (data == "[DONE]") break;
-
-                        try
+                        this.DispatcherQueue.TryEnqueue(() =>
                         {
-                            using var doc = JsonDocument.Parse(data);
-                            if (doc.RootElement.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0)
+                            if (isFirstChunk)
                             {
-                                var choice = choices[0];
-                                if (choice.TryGetProperty("delta", out var delta) && delta.TryGetProperty("content", out var contentProp))
-                                {
-                                    string content = contentProp.GetString() ?? "";
-                                    accumulatedContent.Append(content);
-
-                                    this.DispatcherQueue.TryEnqueue(() =>
-                                    {
-                                        if (isFirstChunk)
-                                        {
-                                            AiRewriteResultTextBox.Text = string.Empty;
-                                            isFirstChunk = false;
-                                        }
-                                        AiRewriteResultTextBox.Text += content;
-                                    });
-                                }
+                                AiRewriteResultTextBox.Text = string.Empty;
+                                isFirstChunk = false;
                             }
-                        }
-                        catch
-                        {
-                        }
-                    }
-                }
+                            AiRewriteResultTextBox.Text += content;
+                        });
+                    },
+                    token);
 
                 this.DispatcherQueue.TryEnqueue(() =>
                 {
                     AiRewriteStopButton.Visibility = Visibility.Collapsed;
                     AiRewriteReplaceButton.IsEnabled = true;
+                    AiRewriteAppendButton.IsEnabled = true;
+                    AiRewriteCopyButton.IsEnabled = true;
                     AiRewriteAdjustButton.IsEnabled = true;
                     AiRewriteRegenButton.IsEnabled = true;
                     AiRewriteDialogStatusText.Text = "生成完了";
-                    
+
                     _aiRewriteChatHistory.Add(new AiMessage { Role = "assistant", Content = AiRewriteResultTextBox.Text });
+                });
+            }
+            catch (AiApiException ex)
+            {
+                this.DispatcherQueue.TryEnqueue(() =>
+                {
+                    AiRewriteResultTextBox.Text = $"【APIエラー (ステータス: {ex.StatusCode})】\n{ex.ErrorDetail}";
+                    AiRewriteStopButton.Visibility = Visibility.Collapsed;
+                    AiRewriteReplaceButton.IsEnabled = false;
+                    AiRewriteAppendButton.IsEnabled = false;
+                    AiRewriteCopyButton.IsEnabled = false;
+                    AiRewriteAdjustButton.IsEnabled = true;
+                    AiRewriteRegenButton.IsEnabled = true;
+                    AiRewriteDialogStatusText.Text = "エラー発生";
                 });
             }
             catch (OperationCanceledException)
@@ -210,10 +252,12 @@ namespace sumi
                 {
                     AiRewriteStopButton.Visibility = Visibility.Collapsed;
                     AiRewriteReplaceButton.IsEnabled = true;
+                    AiRewriteAppendButton.IsEnabled = true;
+                    AiRewriteCopyButton.IsEnabled = true;
                     AiRewriteAdjustButton.IsEnabled = true;
                     AiRewriteRegenButton.IsEnabled = true;
                     AiRewriteDialogStatusText.Text = "生成を停止しました";
-                    
+
                     _aiRewriteChatHistory.Add(new AiMessage { Role = "assistant", Content = AiRewriteResultTextBox.Text });
                 });
             }
@@ -224,6 +268,8 @@ namespace sumi
                     AiRewriteResultTextBox.Text = $"【接続エラー】\n{ex.Message}";
                     AiRewriteStopButton.Visibility = Visibility.Collapsed;
                     AiRewriteReplaceButton.IsEnabled = false;
+                    AiRewriteAppendButton.IsEnabled = false;
+                    AiRewriteCopyButton.IsEnabled = false;
                     AiRewriteAdjustButton.IsEnabled = true;
                     AiRewriteRegenButton.IsEnabled = true;
                     AiRewriteDialogStatusText.Text = "エラー発生";
@@ -240,10 +286,21 @@ namespace sumi
         private void AiRewriteReplace_Click(object sender, RoutedEventArgs e)
         {
             _aiRewriteCts?.Cancel();
-            string newText = AiRewriteResultTextBox.Text;
-            MemoTextBox.Document.Selection.SetText(Microsoft.UI.Text.TextSetOptions.None, newText);
-            ApplyGlobalThemeToEditor();
+            InsertAiResultIntoEditor(AiRewriteResultTextBox.Text, replaceSelection: true, replaceWholeDocument: _isRewriteWholeDocument);
             AiRewriteDialogOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void AiRewriteAppend_Click(object sender, RoutedEventArgs e)
+        {
+            _aiRewriteCts?.Cancel();
+            InsertAiResultIntoEditor(AiRewriteResultTextBox.Text, replaceSelection: false, replaceWholeDocument: _isRewriteWholeDocument);
+            AiRewriteDialogOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void AiRewriteCopy_Click(object sender, RoutedEventArgs e)
+        {
+            CopyTextToClipboard(AiRewriteResultTextBox.Text);
+            AiRewriteDialogStatusText.Text = "コピーしました";
         }
 
         private void AiRewriteAdjust_Click(object sender, RoutedEventArgs e)
@@ -338,6 +395,8 @@ namespace sumi
             AiRunPromptInputTextBox.IsEnabled = true;
             AiRunExecuteButton.IsEnabled = true;
             AiRunReplaceButton.IsEnabled = false;
+            AiRunAppendButton.IsEnabled = false;
+            AiRunCopyButton.IsEnabled = false;
             AiRunStopButton.Visibility = Visibility.Collapsed;
             AiRunDialogOverlay.Visibility = Visibility.Visible;
 
@@ -354,6 +413,8 @@ namespace sumi
                 AiRunDialogStatusText.Text = "入力が長すぎます";
                 AiRunResultTextBox.Text = $"AIに送信できる選択範囲は {MaxAiInputCharacters:N0} 文字までです。範囲を短くして再試行してください。";
                 AiRunReplaceButton.IsEnabled = false;
+                AiRunAppendButton.IsEnabled = false;
+                AiRunCopyButton.IsEnabled = false;
                 return;
             }
 
@@ -362,6 +423,8 @@ namespace sumi
                 AiRunDialogStatusText.Text = "エラー";
                 AiRunResultTextBox.Text = "【設定エラー】APIキーが設定されていません。\n設定画面の「AI」タブで OpenRouter の API Key を入力してください。";
                 AiRunReplaceButton.IsEnabled = false;
+                AiRunAppendButton.IsEnabled = false;
+                AiRunCopyButton.IsEnabled = false;
                 return;
             }
 
@@ -383,6 +446,8 @@ namespace sumi
             AiRunDialogStatusText.Text = "実行中...";
             AiRunResultTextBox.Text = "AIが思考しています...";
             AiRunReplaceButton.IsEnabled = false;
+            AiRunAppendButton.IsEnabled = false;
+            AiRunCopyButton.IsEnabled = false;
             AiRunStopButton.Visibility = Visibility.Visible;
 
             ExecuteAiRunRequest();
@@ -405,82 +470,46 @@ namespace sumi
 
             try
             {
-                var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai/api/v1/chat/completions");
-                request.Headers.Add("Authorization", $"Bearer {MemoStorage.AiApiKey}");
-                request.Headers.Add("HTTP-Referer", "https://github.com/haitodo/sumi");
-                request.Headers.Add("X-Title", "sumi");
-
-                var requestBody = new AiRequestBody
-                {
-                    Model = MemoStorage.AiModelName,
-                    Messages = _aiRunChatHistory,
-                    Temperature = MemoStorage.AiTemperature,
-                    MaxTokens = MemoStorage.AiMaxTokens,
-                    Stream = true
-                };
-
-                string jsonBody = JsonSerializer.Serialize(requestBody, AiJsonContext.Default.AiRequestBody);
-                request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-
-                using var response = await _aiHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    string errorDetail = await response.Content.ReadAsStringAsync(token);
-                    this.DispatcherQueue.TryEnqueue(() =>
-                    {
-                        AiRunResultTextBox.Text = $"【APIエラー (ステータス: {response.StatusCode})】\n{errorDetail}";
-                        AiRunStopButton.Visibility = Visibility.Collapsed;
-                        AiRunReplaceButton.IsEnabled = false;
-                    });
-                    return;
-                }
-
-                using var stream = await response.Content.ReadAsStreamAsync(token);
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-
                 bool isFirstChunk = true;
-                string? line;
-                while ((line = await reader.ReadLineAsync(token)) != null)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (line.StartsWith("data: "))
+                await AiService.StreamChatCompletionAsync(
+                    MemoStorage.AiApiKey,
+                    MemoStorage.AiModelName,
+                    _aiRunChatHistory,
+                    MemoStorage.AiTemperature,
+                    MemoStorage.AiMaxTokens,
+                    content =>
                     {
-                        string data = line.Substring(6).Trim();
-                        if (data == "[DONE]") break;
-
-                        try
+                        this.DispatcherQueue.TryEnqueue(() =>
                         {
-                            using var doc = JsonDocument.Parse(data);
-                            if (doc.RootElement.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0)
+                            if (isFirstChunk)
                             {
-                                var choice = choices[0];
-                                if (choice.TryGetProperty("delta", out var delta) && delta.TryGetProperty("content", out var contentProp))
-                                {
-                                    string content = contentProp.GetString() ?? "";
-                                    this.DispatcherQueue.TryEnqueue(() =>
-                                    {
-                                        if (isFirstChunk)
-                                        {
-                                            AiRunResultTextBox.Text = string.Empty;
-                                            isFirstChunk = false;
-                                        }
-                                        AiRunResultTextBox.Text += content;
-                                    });
-                                }
+                                AiRunResultTextBox.Text = string.Empty;
+                                isFirstChunk = false;
                             }
-                        }
-                        catch
-                        {
-                        }
-                    }
-                }
+                            AiRunResultTextBox.Text += content;
+                        });
+                    },
+                    token);
 
                 this.DispatcherQueue.TryEnqueue(() =>
                 {
                     AiRunStopButton.Visibility = Visibility.Collapsed;
                     AiRunReplaceButton.IsEnabled = true;
+                    AiRunAppendButton.IsEnabled = true;
+                    AiRunCopyButton.IsEnabled = true;
                     AiRunDialogStatusText.Text = "生成完了";
+                });
+            }
+            catch (AiApiException ex)
+            {
+                this.DispatcherQueue.TryEnqueue(() =>
+                {
+                    AiRunResultTextBox.Text = $"【APIエラー (ステータス: {ex.StatusCode})】\n{ex.ErrorDetail}";
+                    AiRunStopButton.Visibility = Visibility.Collapsed;
+                    AiRunReplaceButton.IsEnabled = false;
+                    AiRunAppendButton.IsEnabled = false;
+                    AiRunCopyButton.IsEnabled = false;
+                    AiRunDialogStatusText.Text = "エラー発生";
                 });
             }
             catch (OperationCanceledException)
@@ -489,6 +518,8 @@ namespace sumi
                 {
                     AiRunStopButton.Visibility = Visibility.Collapsed;
                     AiRunReplaceButton.IsEnabled = true;
+                    AiRunAppendButton.IsEnabled = true;
+                    AiRunCopyButton.IsEnabled = true;
                     AiRunDialogStatusText.Text = "生成を停止しました";
                 });
             }
@@ -499,6 +530,8 @@ namespace sumi
                     AiRunResultTextBox.Text = $"【接続エラー】\n{ex.Message}";
                     AiRunStopButton.Visibility = Visibility.Collapsed;
                     AiRunReplaceButton.IsEnabled = false;
+                    AiRunAppendButton.IsEnabled = false;
+                    AiRunCopyButton.IsEnabled = false;
                     AiRunDialogStatusText.Text = "エラー発生";
                 });
             }
@@ -518,10 +551,21 @@ namespace sumi
         private void AiRunReplace_Click(object sender, RoutedEventArgs e)
         {
             _aiRunCts?.Cancel();
-            string newText = AiRunResultTextBox.Text;
-            MemoTextBox.Document.Selection.SetText(Microsoft.UI.Text.TextSetOptions.None, newText);
-            ApplyGlobalThemeToEditor();
+            InsertAiResultIntoEditor(AiRunResultTextBox.Text, replaceSelection: true, replaceWholeDocument: false);
             AiRunDialogOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void AiRunAppend_Click(object sender, RoutedEventArgs e)
+        {
+            _aiRunCts?.Cancel();
+            InsertAiResultIntoEditor(AiRunResultTextBox.Text, replaceSelection: false, replaceWholeDocument: false);
+            AiRunDialogOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void AiRunCopy_Click(object sender, RoutedEventArgs e)
+        {
+            CopyTextToClipboard(AiRunResultTextBox.Text);
+            AiRunDialogStatusText.Text = "コピーしました";
         }
 
         #endregion
@@ -544,26 +588,26 @@ namespace sumi
             }
 
             string selectedText = MemoTextBox.Document.Selection.Text;
-            bool hasSelection = !string.IsNullOrEmpty(selectedText);
+            string targetText = !string.IsNullOrEmpty(selectedText) ? selectedText : GetEditorPlainText();
 
-            if (!hasSelection)
+            if (string.IsNullOrWhiteSpace(targetText))
             {
                 AiTaskGenDialogStatusText.Text = "テキストを選択してください";
                 _aiTaskGenPreviewItems.Clear();
-                _aiTaskGenPreviewItems.Add(new TaskPreviewItem { Title = "【警告】テキストを選択して実行してください", IsSelected = false });
+                _aiTaskGenPreviewItems.Add(new TaskPreviewItem { Title = "【警告】テキストを選択または入力して実行してください", IsSelected = false });
                 AiTaskGenConfirmButton.IsEnabled = false;
                 AiTaskGenStopButton.Visibility = Visibility.Collapsed;
                 AiTaskGenDialogOverlay.Visibility = Visibility.Visible;
                 return;
             }
 
-            if (selectedText.Length > MaxAiInputCharacters)
+            if (targetText.Length > MaxAiInputCharacters)
             {
                 AiTaskGenDialogStatusText.Text = "入力が長すぎます";
                 _aiTaskGenPreviewItems.Clear();
                 _aiTaskGenPreviewItems.Add(new TaskPreviewItem
                 {
-                    Title = $"選択範囲は {MaxAiInputCharacters:N0} 文字以内にしてください。",
+                    Title = $"対象テキストは {MaxAiInputCharacters:N0} 文字以内にしてください。",
                     IsSelected = false
                 });
                 AiTaskGenConfirmButton.IsEnabled = false;
@@ -572,9 +616,9 @@ namespace sumi
                 return;
             }
 
-            _lastSelectedTextForTaskGen = selectedText;
+            _lastSelectedTextForTaskGen = targetText;
             _aiTaskGenPreviewItems.Clear();
-            AiTaskGenDialogStatusText.Text = "タスクを考案中...";
+            AiTaskGenDialogStatusText.Text = string.IsNullOrEmpty(selectedText) ? "メモ全体からタスクを考案中..." : "タスクを考案中...";
             AiTaskGenConfirmButton.IsEnabled = false;
             AiTaskGenStopButton.Visibility = Visibility.Visible;
             AiTaskGenDialogOverlay.Visibility = Visibility.Visible;
@@ -616,69 +660,15 @@ namespace sumi
 
             try
             {
-                var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai/api/v1/chat/completions");
-                request.Headers.Add("Authorization", $"Bearer {MemoStorage.AiApiKey}");
-                request.Headers.Add("HTTP-Referer", "https://github.com/haitodo/sumi");
-                request.Headers.Add("X-Title", "sumi");
-
-                var requestBody = new AiRequestBody
-                {
-                    Model = MemoStorage.AiModelName,
-                    Messages = chatHistory,
-                    Temperature = MemoStorage.AiTemperature,
-                    MaxTokens = MemoStorage.AiMaxTokens,
-                    Stream = true
-                };
-
-                string jsonBody = JsonSerializer.Serialize(requestBody, AiJsonContext.Default.AiRequestBody);
-                request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-
-                using var response = await _aiHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    string errorDetail = await response.Content.ReadAsStringAsync(token);
-                    this.DispatcherQueue.TryEnqueue(() =>
-                    {
-                        AiTaskGenDialogStatusText.Text = "APIエラー";
-                        _aiTaskGenPreviewItems.Clear();
-                        _aiTaskGenPreviewItems.Add(new TaskPreviewItem { Title = $"【APIエラー】 {errorDetail}", IsSelected = false });
-                        AiTaskGenStopButton.Visibility = Visibility.Collapsed;
-                    });
-                    return;
-                }
-
-                using var stream = await response.Content.ReadAsStreamAsync(token);
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-
                 var accumulatedContent = new StringBuilder();
-                string? line;
-                while ((line = await reader.ReadLineAsync(token)) != null)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (line.StartsWith("data: "))
-                    {
-                        string data = line.Substring(6).Trim();
-                        if (data == "[DONE]") break;
-
-                        try
-                        {
-                            using var doc = JsonDocument.Parse(data);
-                            if (doc.RootElement.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0)
-                            {
-                                var choice = choices[0];
-                                if (choice.TryGetProperty("delta", out var delta) && delta.TryGetProperty("content", out var contentProp))
-                                {
-                                    string content = contentProp.GetString() ?? "";
-                                    accumulatedContent.Append(content);
-                                }
-                            }
-                        }
-                        catch
-                        {
-                        }
-                    }
-                }
+                await AiService.StreamChatCompletionAsync(
+                    MemoStorage.AiApiKey,
+                    MemoStorage.AiModelName,
+                    chatHistory,
+                    MemoStorage.AiTemperature,
+                    MemoStorage.AiMaxTokens,
+                    content => accumulatedContent.Append(content),
+                    token);
 
                 this.DispatcherQueue.TryEnqueue(() =>
                 {
@@ -686,6 +676,16 @@ namespace sumi
                     AiTaskGenStopButton.Visibility = Visibility.Collapsed;
                     AiTaskGenConfirmButton.IsEnabled = _aiTaskGenPreviewItems.Count > 0 && _aiTaskGenPreviewItems.Any(i => i.IsSelected && !string.IsNullOrWhiteSpace(i.Title));
                     AiTaskGenDialogStatusText.Text = "生成完了（登録するタスクを確認・編集してください）";
+                });
+            }
+            catch (AiApiException ex)
+            {
+                this.DispatcherQueue.TryEnqueue(() =>
+                {
+                    AiTaskGenDialogStatusText.Text = "APIエラー";
+                    _aiTaskGenPreviewItems.Clear();
+                    _aiTaskGenPreviewItems.Add(new TaskPreviewItem { Title = $"【APIエラー】 {ex.ErrorDetail}", IsSelected = false });
+                    AiTaskGenStopButton.Visibility = Visibility.Collapsed;
                 });
             }
             catch (OperationCanceledException)

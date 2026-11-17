@@ -128,14 +128,44 @@ namespace sumi
             }
         }
 
+        private Microsoft.UI.Text.FindOptions GetFindOptions()
+        {
+            return MatchCaseToggleBtn?.IsChecked == true
+                ? Microsoft.UI.Text.FindOptions.Case
+                : Microsoft.UI.Text.FindOptions.None;
+        }
+
+        private StringComparison GetFindTextComparison()
+        {
+            return MatchCaseToggleBtn?.IsChecked == true
+                ? StringComparison.Ordinal
+                : StringComparison.CurrentCultureIgnoreCase;
+        }
+
+        private void FindRecalcTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+        {
+            _findRecalcTimer.Stop();
+            if (FindReplacePanel != null && FindReplacePanel.Visibility == Visibility.Visible)
+            {
+                RecalculateMatches();
+            }
+        }
+
+        private void MatchCaseToggleBtn_Click(object sender, RoutedEventArgs e)
+        {
+            RecalculateMatches();
+        }
+
         private void RecalculateMatches()
         {
+            _findRecalcTimer?.Stop();
             _matchStartPositions.Clear();
             _currentMatchIndex = -1;
 
             string target = FindTextBox.Text;
             if (string.IsNullOrEmpty(target))
             {
+                if (FindCountTextBlock != null) FindCountTextBlock.Text = "0/0";
                 FindStatusTextBlock.Text = "";
                 FindStatusTextBlock.Visibility = Visibility.Collapsed;
                 return;
@@ -144,8 +174,9 @@ namespace sumi
             var doc = MemoTextBox.Document;
             int docLength = doc.GetRange(0, int.MaxValue).Length;
             var range = doc.GetRange(0, docLength);
+            var findOptions = GetFindOptions();
 
-            while (range.FindText(target, docLength - range.StartPosition, Microsoft.UI.Text.FindOptions.None) > 0)
+            while (range.FindText(target, docLength - range.StartPosition, findOptions) > 0)
             {
                 _matchStartPositions.Add(range.StartPosition);
                 range.StartPosition = range.EndPosition;
@@ -171,6 +202,7 @@ namespace sumi
         {
             if (string.IsNullOrEmpty(FindTextBox.Text))
             {
+                if (FindCountTextBlock != null) FindCountTextBlock.Text = "0/0";
                 FindStatusTextBlock.Text = "";
                 FindStatusTextBlock.Visibility = Visibility.Collapsed;
                 return;
@@ -179,22 +211,26 @@ namespace sumi
             int total = _matchStartPositions.Count;
             int current = _currentMatchIndex + 1; // 1-based index
 
-            string countText = total > 0 ? $"{current} / {total}" : "0 / 0";
+            if (FindCountTextBlock != null)
+            {
+                FindCountTextBlock.Text = total > 0 ? $"{current}/{total}" : "0/0";
+            }
 
             if (total == 0)
             {
                 FindStatusTextBlock.Text = "見つかりませんでした";
+                FindStatusTextBlock.Visibility = Visibility.Visible;
             }
             else if (!string.IsNullOrEmpty(prefixMessage))
             {
-                FindStatusTextBlock.Text = $"{prefixMessage} ({countText})";
+                FindStatusTextBlock.Text = prefixMessage;
+                FindStatusTextBlock.Visibility = Visibility.Visible;
             }
             else
             {
-                FindStatusTextBlock.Text = countText;
+                FindStatusTextBlock.Text = "";
+                FindStatusTextBlock.Visibility = Visibility.Collapsed;
             }
-
-            FindStatusTextBlock.Visibility = Visibility.Visible;
         }
 
         private void ShowFindReplace(bool showReplace)
@@ -221,13 +257,21 @@ namespace sumi
 
             FindReplacePanel.Visibility = Visibility.Visible;
 
-            if (showReplace) ReplaceTextBox.Focus(FocusState.Programmatic);
-            else FindTextBox.Focus(FocusState.Programmatic);
-            FindTextBox.SelectAll();
+            if (showReplace && !string.IsNullOrEmpty(FindTextBox.Text))
+            {
+                ReplaceTextBox.Focus(FocusState.Programmatic);
+                ReplaceTextBox.SelectAll();
+            }
+            else
+            {
+                FindTextBox.Focus(FocusState.Programmatic);
+                FindTextBox.SelectAll();
+            }
         }
 
         private void CloseFindReplace_Click(object? sender, RoutedEventArgs? e)
         {
+            _findRecalcTimer?.Stop();
             FindReplacePanel.Visibility = Visibility.Collapsed;
             this.DispatcherQueue.TryEnqueue(() =>
             {
@@ -288,6 +332,7 @@ namespace sumi
 
             var doc = MemoTextBox.Document;
             var selection = doc.Selection;
+            var findOptions = GetFindOptions();
             
             // 現在の選択を解除し、検索開始位置を決定
             int startPos = backward ? selection.StartPosition : selection.EndPosition;
@@ -296,7 +341,7 @@ namespace sumi
             var searchRange = doc.GetRange(startPos, backward ? 0 : docLength);
             int searchLength = backward ? -startPos : (docLength - startPos);
             
-            int matchLength = searchRange.FindText(target, searchLength, Microsoft.UI.Text.FindOptions.None);
+            int matchLength = searchRange.FindText(target, searchLength, findOptions);
 
             if (matchLength > 0)
             {
@@ -308,7 +353,7 @@ namespace sumi
                 var wrapRange = backward ? doc.GetRange(docLength, 0) : doc.GetRange(0, docLength);
                 int wrapSearchLength = backward ? -docLength : docLength;
                 
-                int wrapMatchLength = wrapRange.FindText(target, wrapSearchLength, Microsoft.UI.Text.FindOptions.None);
+                int wrapMatchLength = wrapRange.FindText(target, wrapSearchLength, findOptions);
                 if (wrapMatchLength > 0)
                 {
                     string msg = backward ? "先頭に達したため末尾から検索しました" : "末尾に達したため先頭から検索しました";
@@ -344,10 +389,12 @@ namespace sumi
             var selection = MemoTextBox.Document.Selection;
             if (selection == null || string.IsNullOrEmpty(FindTextBox.Text)) return;
 
-            if (selection.Text != null && selection.Text.Equals(FindTextBox.Text, StringComparison.CurrentCultureIgnoreCase))
+            if (selection.Text != null && selection.Text.Equals(FindTextBox.Text, GetFindTextComparison()))
             {
+                int start = Math.Min(selection.StartPosition, selection.EndPosition);
                 selection.SetText(Microsoft.UI.Text.TextSetOptions.None, ReplaceTextBox.Text);
-                ApplyGlobalThemeToEditor();
+                int end = selection.EndPosition;
+                ApplyEditorThemeToRange(start, end);
                 MarkAsDirty();
                 RecalculateMatches();
             }
@@ -360,16 +407,24 @@ namespace sumi
             if (string.IsNullOrEmpty(target)) return;
 
             var doc = MemoTextBox.Document;
+            var findOptions = GetFindOptions();
             doc.BatchDisplayUpdates();
             try
             {
                 int count = 0;
+                int firstReplacedStart = int.MaxValue;
+                int lastReplacedEnd = 0;
                 int docLength = doc.GetRange(0, int.MaxValue).Length;
                 var range = doc.GetRange(0, docLength);
                 
-                while (range.FindText(target, docLength - range.StartPosition, Microsoft.UI.Text.FindOptions.None) > 0)
+                while (range.FindText(target, docLength - range.StartPosition, findOptions) > 0)
                 {
+                    if (range.StartPosition < firstReplacedStart)
+                    {
+                        firstReplacedStart = range.StartPosition;
+                    }
                     range.SetText(Microsoft.UI.Text.TextSetOptions.None, ReplaceTextBox.Text);
+                    lastReplacedEnd = range.EndPosition;
                     range.StartPosition = range.EndPosition; 
                     count++;
                     docLength = doc.GetRange(0, int.MaxValue).Length; // 置換による長さ変動を再取得
@@ -377,7 +432,7 @@ namespace sumi
 
                 if (count > 0)
                 {
-                    ApplyGlobalThemeToEditor();
+                    ApplyEditorThemeToRange(firstReplacedStart, lastReplacedEnd);
                     MarkAsDirty();
                     RecalculateMatches();
                     FindStatusTextBlock.Text = $"{count} 件を置換しました";

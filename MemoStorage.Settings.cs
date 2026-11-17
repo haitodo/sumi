@@ -228,6 +228,9 @@ namespace sumi
                                 case "ShowDeleteButton":
                                     if (bool.TryParse(val, out bool sdb)) ShowDeleteButton = sdb;
                                     break;
+                                case "IsWordWrap":
+                                    if (bool.TryParse(val, out bool ww)) IsWordWrap = ww;
+                                    break;
                                 case "AiApiKeyProtected":
                                     AiApiKey = SecretProtection.Unprotect(val.ToString());
                                     break;
@@ -308,6 +311,7 @@ namespace sumi
                 sb.AppendLine($"LastSelectedRightTag={LastSelectedRightTag}");
                 sb.AppendLine($"RecentNotesCount={RecentNotesCount}");
                 sb.AppendLine($"ShowDeleteButton={ShowDeleteButton}");
+                sb.AppendLine($"IsWordWrap={IsWordWrap}");
                 sb.AppendLine($"AiApiKeyProtected={SecretProtection.Protect(AiApiKey)}");
                 sb.AppendLine($"AiModelName={AiModelName}");
                 sb.AppendLine($"AiTemperature={AiTemperature}");

@@ -50,6 +50,7 @@ namespace sumi
         public static string LastSelectedRightTag { get; set; } = string.Empty;
         public static int RecentNotesCount { get; set; } = 1;
         public static bool ShowDeleteButton { get; set; } = false;
+        public static bool IsWordWrap { get; set; } = true;
 
         // AI Settings
         public static string AiApiKey { get; set; } = string.Empty;

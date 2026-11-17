@@ -201,6 +201,20 @@ namespace sumi
 
         private void OnNoteSelected(string id)
         {
+            string searchQuery = string.Empty;
+            if (NotesFlyout != null && NotesFlyout.IsOpen)
+            {
+                searchQuery = NoteSearchBox?.Text?.Trim() ?? string.Empty;
+            }
+            else if (SidebarSplitView != null && SidebarSplitView.IsPaneOpen && _currentSidebarView == SidebarView.Notes)
+            {
+                searchQuery = SidebarNoteSearchBox?.Text?.Trim() ?? string.Empty;
+            }
+            else if (RightSidebarSplitView != null && RightSidebarSplitView.IsPaneOpen && _currentRightSidebarView == SidebarView.Notes)
+            {
+                searchQuery = RightSidebarNoteSearchBox?.Text?.Trim() ?? string.Empty;
+            }
+
             SwitchToNote(id);
             if (NotesFlyout != null && NotesFlyout.IsOpen)
             {
@@ -209,6 +223,25 @@ namespace sumi
             else if (SidebarSplitView != null && SidebarSplitView.IsPaneOpen && !MemoStorage.IsSidebarPinned)
             {
                 SidebarSplitView.IsPaneOpen = false;
+            }
+
+            if (!string.IsNullOrEmpty(searchQuery))
+            {
+                this.DispatcherQueue.TryEnqueue(
+                    DispatcherQueuePriority.Low,
+                    () =>
+                    {
+                        if (MemoStorage.CurrentNoteId != id || MemoTextBox == null) return;
+                        var doc = MemoTextBox.Document;
+                        int docLen = doc.GetRange(0, int.MaxValue).Length;
+                        var range = doc.GetRange(0, docLen);
+                        if (range.FindText(searchQuery, docLen, Microsoft.UI.Text.FindOptions.None) > 0)
+                        {
+                            doc.Selection.SetRange(range.StartPosition, range.EndPosition);
+                            doc.Selection.ScrollIntoView(Microsoft.UI.Text.PointOptions.None);
+                            MemoTextBox.Focus(FocusState.Programmatic);
+                        }
+                    });
             }
         }
 
@@ -405,9 +438,18 @@ namespace sumi
         private List<string> GetOrderedNoteIds()
         {
             List<NoteData> notes;
-            lock (MemoStorage.Notes)
+            bool isSidebarNotesActive = SidebarSplitView != null && SidebarSplitView.IsPaneOpen && _currentSidebarView == SidebarView.Notes;
+            string activeQuery = isSidebarNotesActive ? (SidebarNoteSearchBox?.Text ?? string.Empty) : string.Empty;
+            if (isSidebarNotesActive && (!string.IsNullOrWhiteSpace(activeQuery) || !string.IsNullOrEmpty(_activeLeftTagFilter)))
             {
-                notes = new List<NoteData>(MemoStorage.Notes);
+                notes = GetFilteredNotes(activeQuery, _activeLeftTagFilter);
+            }
+            else
+            {
+                lock (MemoStorage.Notes)
+                {
+                    notes = new List<NoteData>(MemoStorage.Notes);
+                }
             }
             // ピン留め→通常の順、各グループ内は作成日時（Id）数値降順
             notes.Sort((a, b) =>
@@ -464,8 +506,12 @@ namespace sumi
         {
             bool isCurrent = note.Id == MemoStorage.CurrentNoteId;
             string subtitle = isCurrent
-                ? $"Current • {note.CharCount} characters"
-                : $"{GetRelativeTimeText(note.LastOpened)} • {note.CharCount} characters";
+                ? $"編集中 • {note.CharCount} 文字"
+                : $"{GetRelativeTimeText(note.LastOpened)} • {note.CharCount} 文字";
+            if (note.UncompletedTaskCount > 0)
+            {
+                subtitle += $" • タスク {note.UncompletedTaskCount}";
+            }
             bool isHighlighted = note.Id == _highlightedNoteId;
 
             return new NoteItemViewModel(note.Id, note.Title, subtitle, note.IsPinned, isCurrent, isHighlighted);
@@ -618,28 +664,28 @@ namespace sumi
             var now = DateTime.Now;
             var span = now - localTime;
 
-            if (span.TotalSeconds < 0) return "Opened just now";
-            if (span.TotalSeconds < 60) return "Opened just now";
+            if (span.TotalSeconds < 0) return "たった今";
+            if (span.TotalSeconds < 60) return "たった今";
             if (span.TotalMinutes < 60)
             {
                 int mins = (int)span.TotalMinutes;
-                return $"Opened {mins} minute{(mins > 1 ? "s" : "")} ago";
+                return $"{mins}分前";
             }
             if (span.TotalHours < 24 && localTime.Date == now.Date)
             {
                 int hours = (int)span.TotalHours;
-                return $"Opened {hours} hour{(hours > 1 ? "s" : "")} ago";
+                return $"{hours}時間前";
             }
             if (localTime.Date == now.Date.AddDays(-1))
             {
-                return "Opened yesterday";
+                return "昨日";
             }
             if (span.TotalDays < 7)
             {
                 int days = (int)span.TotalDays;
-                return $"Opened {days} day{(days > 1 ? "s" : "")} ago";
+                return $"{days}日前";
             }
-            return $"Opened on {localTime:MMMM d}";
+            return $"{localTime:M月d日}";
         }
 
         private void UpdateNoteListItemsSource(ItemsControl? listControl, List<NoteItemViewModel> items)
@@ -709,7 +755,11 @@ namespace sumi
 
             if (emptyNote != null)
             {
-                SwitchToNote(emptyNote.Id);
+                SwitchToNote(emptyNote.Id, updateLastOpened: true);
+                _highlightedNoteId = emptyNote.Id;
+                _highlightTimer.Stop();
+                _highlightTimer.Start();
+                RefreshAllNotesLists();
                 MemoTextBox.Focus(FocusState.Programmatic);
                 return;
             }
@@ -874,13 +924,37 @@ namespace sumi
 
             if (FindReplacePanel != null && FindReplacePanel.Visibility == Visibility.Visible)
             {
-                RecalculateMatches();
+                _findRecalcTimer.Stop();
+                _findRecalcTimer.Start();
             }
         }
 
+        private int _currentNoteCharCount = 0;
+
         private void UpdateCharCount(int length)
         {
-            CharCountTextBlock.Text = $"{length} 文字";
+            _currentNoteCharCount = length;
+            UpdateCharCountWithSelection();
+        }
+
+        private void UpdateCharCountWithSelection()
+        {
+            if (CharCountTextBlock == null) return;
+
+            int selLen = 0;
+            if (MemoTextBox?.Document?.Selection != null)
+            {
+                var sel = MemoTextBox.Document.Selection;
+                selLen = Math.Abs(sel.EndPosition - sel.StartPosition);
+                if (selLen > _currentNoteCharCount)
+                {
+                    selLen = _currentNoteCharCount;
+                }
+            }
+
+            CharCountTextBlock.Text = selLen > 0
+                ? $"{selLen} / {_currentNoteCharCount} 文字"
+                : $"{_currentNoteCharCount} 文字";
         }
     }
 }

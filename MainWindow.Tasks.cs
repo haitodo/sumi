@@ -330,7 +330,7 @@ namespace sumi
             }
         }
 
-        private async void DeleteTaskButton_Click(object sender, RoutedEventArgs e)
+        private void DeleteTaskButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.DataContext is TaskItemViewModel vm)
             {
@@ -341,20 +341,6 @@ namespace sumi
                 }
                 if (note != null)
                 {
-                    var dialog = new ContentDialog
-                    {
-                        Title = "タスクを削除しますか？",
-                        Content = vm.Title,
-                        PrimaryButtonText = "削除",
-                        CloseButtonText = "キャンセル",
-                        DefaultButton = ContentDialogButton.Close,
-                        XamlRoot = RootGrid.XamlRoot
-                    };
-                    if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-                    {
-                        return;
-                    }
-
                     lock (note.Tasks)
                     {
                         note.Tasks.Remove(vm);
@@ -363,6 +349,37 @@ namespace sumi
                     PopulateCurrentTasks();
                     PopulateRightCurrentTasks();
                 }
+            }
+        }
+
+        private void ClearCompletedTasks_Click(object sender, RoutedEventArgs e)
+        {
+            NoteData? currentNote = null;
+            lock (MemoStorage.Notes)
+            {
+                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
+            }
+            if (currentNote == null) return;
+
+            MemoStorage.LoadTasksForNoteSync(currentNote);
+            bool removedAny = false;
+            lock (currentNote.Tasks)
+            {
+                for (int i = currentNote.Tasks.Count - 1; i >= 0; i--)
+                {
+                    if (currentNote.Tasks[i].IsCompleted)
+                    {
+                        currentNote.Tasks.RemoveAt(i);
+                        removedAny = true;
+                    }
+                }
+            }
+
+            if (removedAny)
+            {
+                OnTaskChanged(currentNote.Id);
+                PopulateCurrentTasks();
+                PopulateRightCurrentTasks();
             }
         }
 
@@ -380,14 +397,6 @@ namespace sumi
 
         private void TaskItemGrid_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
-            if (sender is Grid grid)
-            {
-                var justDoItBtn = grid.FindName("JustDoItTaskButton") as FrameworkElement;
-                if (justDoItBtn != null && justDoItBtn.DataContext is TaskItemViewModel vm && !vm.IsJustDoIt)
-                {
-                    justDoItBtn.Visibility = Visibility.Collapsed;
-                }
-            }
         }
 
         private void CurrentTaskTitleTextBlock_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
@@ -554,14 +563,6 @@ namespace sumi
 
         private void AllTaskItemGrid_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
-            if (sender is Grid grid)
-            {
-                var justDoItBtn = grid.FindName("AllJustDoItButton") as FrameworkElement;
-                if (justDoItBtn != null && justDoItBtn.DataContext is TaskItemViewModel vm && !vm.IsJustDoIt)
-                {
-                    justDoItBtn.Visibility = Visibility.Collapsed;
-                }
-            }
         }
 
         private void JustDoItTaskItemGrid_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -578,14 +579,6 @@ namespace sumi
 
         private void JustDoItTaskItemGrid_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
-            if (sender is Grid grid)
-            {
-                var justDoItBtn = grid.FindName("JustDoItToggleBtn") as FrameworkElement;
-                if (justDoItBtn != null)
-                {
-                    justDoItBtn.Visibility = Visibility.Collapsed;
-                }
-            }
         }
 
         private void JustDoItTaskButton_Loaded(object sender, RoutedEventArgs e)
@@ -737,31 +730,23 @@ namespace sumi
             return true;
         }
 
+        private static readonly Brush JustDoItActiveBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 193, 7));
+        private static readonly Brush JustDoItInactiveBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 136, 136, 136));
+        private static readonly Brush JustDoItTransparentBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
         public static Brush GetJustDoItBrush(bool isJustDoIt)
         {
-            if (isJustDoIt)
-            {
-                return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 193, 7));
-            }
-            return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 136, 136, 136));
+            return isJustDoIt ? JustDoItActiveBrush : JustDoItInactiveBrush;
         }
 
         public static Brush GetJustDoItFillBrush(bool isJustDoIt)
         {
-            if (isJustDoIt)
-            {
-                return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 193, 7));
-            }
-            return new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            return isJustDoIt ? JustDoItActiveBrush : JustDoItTransparentBrush;
         }
 
         public static Brush GetJustDoItStrokeBrush(bool isJustDoIt)
         {
-            if (isJustDoIt)
-            {
-                return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 193, 7));
-            }
-            return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 136, 136, 136));
+            return isJustDoIt ? JustDoItActiveBrush : JustDoItInactiveBrush;
         }
 
         public static Visibility BoolToVisibility(bool visible)

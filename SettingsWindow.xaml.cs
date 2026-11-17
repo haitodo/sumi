@@ -52,6 +52,8 @@ namespace sumi
 
             // 初期ナビゲーション選択（Editor）
             UpdateNavSelection("Editor");
+
+            this.Closed += SettingsWindow_Closed;
         }
 
         private void ApplyAccessibilityNames()
@@ -685,11 +687,17 @@ namespace sumi
         {
             if (int.TryParse(AiMaxTokensBox.Text, out int tokens))
             {
-                if (MemoStorage.AiMaxTokens != tokens)
+                int clamped = Math.Clamp(tokens, 1, 32768);
+                if (MemoStorage.AiMaxTokens != clamped)
                 {
-                    MemoStorage.AiMaxTokens = tokens;
+                    MemoStorage.AiMaxTokens = clamped;
                     MainWindow.Instance?.QueueSaveSettings();
                 }
+                AiMaxTokensBox.Text = clamped.ToString();
+            }
+            else
+            {
+                AiMaxTokensBox.Text = MemoStorage.AiMaxTokens.ToString();
             }
         }
 
@@ -698,6 +706,41 @@ namespace sumi
             if (MemoStorage.AiSystemPrompt != AiSystemPromptBox.Text)
             {
                 MemoStorage.AiSystemPrompt = AiSystemPromptBox.Text;
+                MainWindow.Instance?.QueueSaveSettings();
+            }
+        }
+
+        private void SettingsWindow_Closed(object sender, WindowEventArgs args)
+        {
+            bool changed = false;
+
+            if (AiApiKeyBox != null && MemoStorage.AiApiKey != AiApiKeyBox.Password)
+            {
+                MemoStorage.AiApiKey = AiApiKeyBox.Password;
+                changed = true;
+            }
+            if (AiModelNameBox != null && MemoStorage.AiModelName != AiModelNameBox.Text)
+            {
+                MemoStorage.AiModelName = AiModelNameBox.Text;
+                changed = true;
+            }
+            if (AiMaxTokensBox != null && int.TryParse(AiMaxTokensBox.Text, out int tokens))
+            {
+                int clamped = Math.Clamp(tokens, 1, 32768);
+                if (MemoStorage.AiMaxTokens != clamped)
+                {
+                    MemoStorage.AiMaxTokens = clamped;
+                    changed = true;
+                }
+            }
+            if (AiSystemPromptBox != null && MemoStorage.AiSystemPrompt != AiSystemPromptBox.Text)
+            {
+                MemoStorage.AiSystemPrompt = AiSystemPromptBox.Text;
+                changed = true;
+            }
+
+            if (changed)
+            {
                 MainWindow.Instance?.QueueSaveSettings();
             }
         }

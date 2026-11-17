@@ -342,9 +342,18 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="PaneTitleTextBlock" Grid.Column="0" Text="Notes" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" VerticalAlignment="Center" />
-                            <ToggleButton x:Name="DeleteModeButton" Grid.Column="1"
+                            <Button x:Name="ClearCompletedTasksButton" Grid.Column="1"
+                                    Content="&#xE75C;"
+                                    Style="{StaticResource IconButtonStyle}"
+                                    Width="32" Height="32"
+                                    Margin="0,0,4,0"
+                                    Visibility="Collapsed"
+                                    Click="ClearCompletedTasks_Click"
+                                    ToolTipService.ToolTip="完了済みタスクを削除" />
+                            <ToggleButton x:Name="DeleteModeButton" Grid.Column="2"
                                           Style="{StaticResource IconToggleButtonStyle}"
                                           Width="32" Height="32"
                                           Margin="0,0,4,0"
@@ -352,7 +361,7 @@
                                           ToolTipService.ToolTip="削除モード">
                                 <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{StaticResource PrimaryTextBrush}" />
                             </ToggleButton>
-                            <ToggleButton x:Name="PinSidebarButton" Grid.Column="2"
+                            <ToggleButton x:Name="PinSidebarButton" Grid.Column="3"
                                           Style="{StaticResource IconToggleButtonStyle}"
                                           Width="32" Height="32"
                                           Click="PinSidebarButton_Click"
@@ -723,7 +732,7 @@
                                                                         Grid.Column="2"
                                                                         Style="{StaticResource IconButtonStyle}"
                                                                         Width="28" Height="28"
-                                                                        Visibility="Collapsed"
+                                                                        Visibility="Visible"
                                                                         Loaded="JustDoItToggleBtn_Loaded"
                                                                         Unloaded="JustDoItToggleBtn_Unloaded"
                                                                         ToolTipService.ToolTip="すぐやるから解除">
@@ -825,9 +834,18 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="RightPaneTitleTextBlock" Grid.Column="0" Text="Just Do It" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" VerticalAlignment="Center" />
-                                    <ToggleButton x:Name="RightDeleteModeButton" Grid.Column="1"
+                                    <Button x:Name="RightClearCompletedTasksButton" Grid.Column="1"
+                                            Content="&#xE75C;"
+                                            Style="{StaticResource IconButtonStyle}"
+                                            Width="32" Height="32"
+                                            Margin="0,0,4,0"
+                                            Visibility="Collapsed"
+                                            Click="ClearCompletedTasks_Click"
+                                            ToolTipService.ToolTip="完了済みタスクを削除" />
+                                    <ToggleButton x:Name="RightDeleteModeButton" Grid.Column="2"
                                                   Style="{StaticResource IconToggleButtonStyle}"
                                                   Width="32" Height="32"
                                                   Margin="0,0,4,0"
@@ -835,7 +853,7 @@
                                                   ToolTipService.ToolTip="削除モード">
                                         <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{StaticResource PrimaryTextBrush}" />
                                     </ToggleButton>
-                                    <ToggleButton x:Name="PinRightSidebarButton" Grid.Column="2"
+                                    <ToggleButton x:Name="PinRightSidebarButton" Grid.Column="3"
                                                   Style="{StaticResource IconToggleButtonStyle}"
                                                   Width="32" Height="32"
                                                   Click="PinRightSidebarButton_Click"
@@ -1188,7 +1206,7 @@
                                                                                 Grid.Column="2"
                                                                                 Style="{StaticResource IconButtonStyle}"
                                                                                 Width="28" Height="28"
-                                                                                Visibility="Collapsed"
+                                                                                Visibility="Visible"
                                                                                 Loaded="JustDoItToggleBtn_Loaded"
                                                                                 Unloaded="JustDoItToggleBtn_Unloaded"
                                                                                 ToolTipService.ToolTip="すぐやるから解除">
@@ -1546,7 +1564,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBox x:Name="NewTagTextBox" PlaceholderText="新しいタグ..." Height="28" Padding="6,2" VerticalContentAlignment="Center" KeyDown="NewTagTextBox_KeyDown" />
-                                                <Button Grid.Column="1" Content="Add" Click="AddTag_Click" Height="28" Padding="12,0" FontSize="11" CornerRadius="4" />
+                                                <Button Grid.Column="1" Content="追加" Click="AddTag_Click" Height="28" Padding="12,0" FontSize="11" CornerRadius="4" />
                                             </Grid>
                                             
                                             <TextBlock Grid.Row="1" Text="Tags" FontSize="11" Foreground="{StaticResource MutedTextBrush}" FontWeight="SemiBold" Margin="0,4,0,2" />
@@ -1560,12 +1578,20 @@
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
+                        </StackPanel>
 
-                            <!-- タグ表示領域 -->
-                            <StackPanel x:Name="HeaderTagsPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <!-- タグ表示領域 -->
+                        <ScrollViewer Grid.Column="1"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      HorizontalScrollMode="Enabled"
+                                      VerticalScrollMode="Disabled"
+                                      VerticalAlignment="Center"
+                                      Margin="8,0,12,0">
+                            <StackPanel x:Name="HeaderTagsPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <!-- タグチップはコードビハインドから動的生成します -->
                             </StackPanel>
-                        </StackPanel>
+                        </ScrollViewer>
                     </Grid>
 
                     <!-- エディタ -->
@@ -1632,8 +1658,8 @@
                                 Visibility="Collapsed">
                                 <Border.Background>
                                     <!-- 同一 HWND 内描画のため AcrylicBrush 使用可能だが、
-                                         視認性のためやや不透明な SolidColorBrush を使用 -->
-                                    <SolidColorBrush Color="#1e1e1e" Opacity="0.5" />
+                                         視認性のため十分不透明な SolidColorBrush を使用 -->
+                                    <SolidColorBrush Color="#202226" Opacity="0.95" />
                                 </Border.Background>
                                 <Border.Shadow>
                                     <ThemeShadow />
@@ -1677,6 +1703,7 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
                                         <ToggleButton x:Name="ToggleReplaceModeBtn" Grid.Column="0" Content="&#xE10C;" Style="{StaticResource IconToggleButtonStyle}" Width="28" Height="28" ToolTipService.ToolTip="置換モードの切り替え" Click="ToggleReplaceModeBtn_Click" />
@@ -1690,10 +1717,12 @@
                                             </TextBox.Resources>
                                         </TextBox>
 
-                                        <TextBlock x:Name="FindCountTextBlock" Grid.Column="2" Text="0/0" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="4,0" />
+                                        <ToggleButton x:Name="MatchCaseToggleBtn" Grid.Column="2" Content="Aa" Style="{StaticResource IconToggleButtonStyle}" FontFamily="Segoe UI" FontSize="11" FontWeight="SemiBold" Width="28" Height="28" ToolTipService.ToolTip="大文字と小文字を区別" Click="MatchCaseToggleBtn_Click" />
 
-                                        <Button Grid.Column="3" Content="&#xE112;" FontFamily="Segoe Fluent Icons" FontSize="12" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" ToolTipService.ToolTip="前を検索 (Shift+Enter)" Click="FindPrev_Click" />
-                                        <Button Grid.Column="4" Content="&#xE111;" FontFamily="Segoe Fluent Icons" FontSize="12" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" ToolTipService.ToolTip="次を検索 (Enter)" Click="FindNext_Click" />
+                                        <TextBlock x:Name="FindCountTextBlock" Grid.Column="3" Text="0/0" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="4,0" />
+
+                                        <Button Grid.Column="4" Content="&#xE112;" FontFamily="Segoe Fluent Icons" FontSize="12" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" ToolTipService.ToolTip="前を検索 (Shift+Enter)" Click="FindPrev_Click" />
+                                        <Button Grid.Column="5" Content="&#xE111;" FontFamily="Segoe Fluent Icons" FontSize="12" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" ToolTipService.ToolTip="次を検索 (Enter)" Click="FindNext_Click" />
                                     </Grid>
 
                                     <Grid x:Name="ReplaceRow" Visibility="Collapsed" ColumnSpacing="4">
@@ -1836,7 +1865,7 @@
                             
                             <Border Width="1" Height="16" Background="#333333" Margin="4,0" />
 
-                            <Button x:Name="WordWrapButton" Content="T" Style="{StaticResource IconButtonStyle}" FontFamily="Georgia" FontSize="16" FontWeight="Normal" ToolTipService.ToolTip="右端折り返し切り替え" Click="WordWrapButton_Click" />
+                            <ToggleButton x:Name="WordWrapButton" Content="T" Style="{StaticResource IconToggleButtonStyle}" FontFamily="Georgia" FontSize="16" FontWeight="Normal" ToolTipService.ToolTip="右端折り返し切り替え" Click="WordWrapButton_Click" />
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -1855,7 +1884,7 @@
                               FallbackColor="#26292E" />
                 <SolidColorBrush x:Key="DialogInputBgBrush" Color="#121212" Opacity="0.40" />
             </Grid.Resources>
-            <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Width="550" Background="{StaticResource DialogBgBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource SurfaceBorderBrush}" Padding="16">
+            <Grid HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="550" Margin="16" Background="{StaticResource DialogBgBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource SurfaceBorderBrush}" Padding="16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" /> <!-- ヘッダー -->
                     <RowDefinition Height="*" />    <!-- メインテキストボックス -->
@@ -1879,7 +1908,7 @@
                 </Grid>
 
                 <!-- テキストボックス -->
-                <TextBox Grid.Row="1" x:Name="AiRewriteResultTextBox" Height="220" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" Background="{StaticResource DialogInputBgBrush}" Foreground="{StaticResource PrimaryTextBrush}" BorderThickness="1" BorderBrush="#333333" CornerRadius="8" Padding="12" FontSize="13">
+                <TextBox Grid.Row="1" x:Name="AiRewriteResultTextBox" MinHeight="120" MaxHeight="220" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" Background="{StaticResource DialogInputBgBrush}" Foreground="{StaticResource PrimaryTextBrush}" BorderThickness="1" BorderBrush="#333333" CornerRadius="8" Padding="12" FontSize="13">
                     <TextBox.Resources>
                         <SolidColorBrush x:Key="TextControlBackground" Color="#121212" Opacity="0.40" />
                         <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#121212" Opacity="0.55" />
@@ -1933,9 +1962,9 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
                         <!-- 置換 -->
-                        <Button x:Name="AiRewriteReplaceButton" Click="AiRewriteReplace_Click" CornerRadius="4" Padding="12,6" Height="32">
+                        <Button x:Name="AiRewriteReplaceButton" Click="AiRewriteReplace_Click" CornerRadius="4" Padding="10,6" Height="32">
                             <Button.Resources>
                                 <SolidColorBrush x:Key="ButtonBackground" Color="#0078d4" />
                                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#1084da" />
@@ -1948,8 +1977,37 @@
                             </StackPanel>
                         </Button>
 
+                        <!-- 追記 -->
+                        <Button x:Name="AiRewriteAppendButton" Click="AiRewriteAppend_Click" CornerRadius="4" Padding="10,6" Height="32" Background="Transparent" BorderThickness="1" BorderBrush="#333333" ToolTipService.ToolTip="選択範囲の後ろに追記">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="White" Opacity="0.08" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="White" Opacity="0.14" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="#ffffff" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="#333333" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#444444" />
+                            </Button.Resources>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="&#xE109;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" FontSize="12" />
+                                <TextBlock Text="追記" VerticalAlignment="Center" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- コピー -->
+                        <Button x:Name="AiRewriteCopyButton" Click="AiRewriteCopy_Click" CornerRadius="4" Width="32" Height="32" Padding="0" ToolTipService.ToolTip="コピー" AutomationProperties.Name="生成結果をコピー" Background="Transparent" BorderThickness="1" BorderBrush="#333333">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="White" Opacity="0.08" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="White" Opacity="0.14" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="#ffffff" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="#333333" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#444444" />
+                            </Button.Resources>
+                            <TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Button>
+
                         <!-- 調整 -->
-                        <Button x:Name="AiRewriteAdjustButton" Click="AiRewriteAdjust_Click" CornerRadius="4" Padding="12,6" Height="32" Background="Transparent" BorderThickness="1" BorderBrush="#333333">
+                        <Button x:Name="AiRewriteAdjustButton" Click="AiRewriteAdjust_Click" CornerRadius="4" Padding="10,6" Height="32" Background="Transparent" BorderThickness="1" BorderBrush="#333333">
                             <Button.Resources>
                                 <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="White" Opacity="0.08" />
@@ -1965,7 +2023,7 @@
                         </Button>
 
                         <!-- 再生成 -->
-                        <Button x:Name="AiRewriteRegenButton" Click="AiRewriteRegen_Click" CornerRadius="4" Width="32" Height="32" Padding="0" ToolTipService.ToolTip="再生成" Background="Transparent" BorderThickness="1" BorderBrush="#333333">
+                        <Button x:Name="AiRewriteRegenButton" Click="AiRewriteRegen_Click" CornerRadius="4" Width="32" Height="32" Padding="0" ToolTipService.ToolTip="再生成" AutomationProperties.Name="再生成" Background="Transparent" BorderThickness="1" BorderBrush="#333333">
                             <Button.Resources>
                                 <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="White" Opacity="0.08" />
@@ -2006,7 +2064,7 @@
                               FallbackColor="#26292E" />
                 <SolidColorBrush x:Key="DialogInputBgBrush" Color="#121212" Opacity="0.40" />
             </Grid.Resources>
-            <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Width="550" Background="{StaticResource DialogBgBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource SurfaceBorderBrush}" Padding="16">
+            <Grid HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="550" Margin="16" Background="{StaticResource DialogBgBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource SurfaceBorderBrush}" Padding="16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" /> <!-- ヘッダー -->
                     <RowDefinition Height="Auto" /> <!-- プロンプト入力 -->
@@ -2059,7 +2117,7 @@
                 </Grid>
 
                 <!-- テキストボックス (結果) -->
-                <TextBox Grid.Row="2" x:Name="AiRunResultTextBox" Height="200" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" Background="{StaticResource DialogInputBgBrush}" Foreground="{StaticResource PrimaryTextBrush}" BorderThickness="1" BorderBrush="#333333" CornerRadius="8" Padding="12" FontSize="13">
+                <TextBox Grid.Row="2" x:Name="AiRunResultTextBox" MinHeight="100" MaxHeight="220" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" Background="{StaticResource DialogInputBgBrush}" Foreground="{StaticResource PrimaryTextBrush}" BorderThickness="1" BorderBrush="#333333" CornerRadius="8" Padding="12" FontSize="13">
                     <TextBox.Resources>
                         <SolidColorBrush x:Key="TextControlBackground" Color="#121212" Opacity="0.40" />
                         <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#121212" Opacity="0.55" />
@@ -2081,9 +2139,9 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
                         <!-- 置換 -->
-                        <Button x:Name="AiRunReplaceButton" Click="AiRunReplace_Click" CornerRadius="4" Padding="12,6" Height="32" IsEnabled="False">
+                        <Button x:Name="AiRunReplaceButton" Click="AiRunReplace_Click" CornerRadius="4" Padding="10,6" Height="32" IsEnabled="False">
                             <Button.Resources>
                                 <SolidColorBrush x:Key="ButtonBackground" Color="#0078d4" />
                                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#1084da" />
@@ -2094,6 +2152,35 @@
                                 <TextBlock x:Name="AiRunReplaceIcon" Text="&#xE105;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" FontSize="12" />
                                 <TextBlock x:Name="AiRunReplaceText" Text="置換" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" />
                             </StackPanel>
+                        </Button>
+
+                        <!-- 追記 -->
+                        <Button x:Name="AiRunAppendButton" Click="AiRunAppend_Click" CornerRadius="4" Padding="10,6" Height="32" IsEnabled="False" Background="Transparent" BorderThickness="1" BorderBrush="#333333" ToolTipService.ToolTip="選択範囲の後ろに追記">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="White" Opacity="0.08" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="White" Opacity="0.14" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="#ffffff" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="#333333" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#444444" />
+                            </Button.Resources>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="&#xE109;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" FontSize="12" />
+                                <TextBlock Text="追記" VerticalAlignment="Center" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- コピー -->
+                        <Button x:Name="AiRunCopyButton" Click="AiRunCopy_Click" CornerRadius="4" Width="32" Height="32" Padding="0" IsEnabled="False" ToolTipService.ToolTip="コピー" AutomationProperties.Name="実行結果をコピー" Background="Transparent" BorderThickness="1" BorderBrush="#333333">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="White" Opacity="0.08" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="White" Opacity="0.14" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="#ffffff" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="#333333" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#444444" />
+                            </Button.Resources>
+                            <TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Button>
                     </StackPanel>
 
@@ -2125,7 +2212,7 @@
                               FallbackColor="#26292E" />
                 <SolidColorBrush x:Key="DialogInputBgBrush" Color="#121212" Opacity="0.40" />
             </Grid.Resources>
-            <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Width="550" Background="{StaticResource DialogBgBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource SurfaceBorderBrush}" Padding="16">
+            <Grid HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="550" Margin="16" Background="{StaticResource DialogBgBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource SurfaceBorderBrush}" Padding="16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" /> <!-- ヘッダー -->
                     <RowDefinition Height="*" />    <!-- プレビューリスト -->
@@ -2148,7 +2235,7 @@
                 </Grid>
 
                 <!-- プレビューリスト -->
-                <ListView Grid.Row="1" x:Name="AiTaskGenPreviewListView" Height="240" Background="{StaticResource DialogInputBgBrush}" BorderThickness="1" BorderBrush="#333333" CornerRadius="8" Padding="6" SelectionMode="None">
+                <ListView Grid.Row="1" x:Name="AiTaskGenPreviewListView" MinHeight="120" MaxHeight="240" Background="{StaticResource DialogInputBgBrush}" BorderThickness="1" BorderBrush="#333333" CornerRadius="8" Padding="6" SelectionMode="None">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:TaskPreviewItem">
                             <Grid Padding="4,2" ColumnSpacing="8">

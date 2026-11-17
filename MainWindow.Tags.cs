@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -9,6 +10,10 @@ namespace sumi
 {
     public sealed partial class MainWindow : Window, IDisposable
     {
+        private static readonly Brush DefaultTagBackgroundBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0x33, 0x33, 0x33));
+        private static readonly Brush DefaultTagForegroundBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0xcc, 0xcc, 0xcc));
+        private static readonly ConcurrentDictionary<string, (Brush Background, Brush Foreground)> TagBrushesCache = new(StringComparer.OrdinalIgnoreCase);
+
         private static Windows.UI.Color ColorFromHsl(double h, double s, double l)
         {
             s /= 100.0;
@@ -36,25 +41,26 @@ namespace sumi
         {
             if (string.IsNullOrEmpty(tag))
             {
-                var bg = new SolidColorBrush(ColorHelper.FromArgb(255, 0x33, 0x33, 0x33));
-                var fg = new SolidColorBrush(ColorHelper.FromArgb(255, 0xcc, 0xcc, 0xcc));
-                return (bg, fg);
+                return (DefaultTagBackgroundBrush, DefaultTagForegroundBrush);
             }
 
-            int hash = 0;
-            foreach (char c in tag)
+            return TagBrushesCache.GetOrAdd(tag, static key =>
             {
-                hash = c + (hash << 5) - hash;
-            }
+                int hash = 0;
+                foreach (char c in key)
+                {
+                    hash = c + (hash << 5) - hash;
+                }
 
-            double hue = Math.Abs(hash % 360);
-            double saturation = 55.0; // 落ち着いた鮮やかさ
-            double lightness = 28.0;   // ダークモードに合う暗めの背景色
+                double hue = Math.Abs(hash % 360);
+                double saturation = 55.0; // 落ち着いた鮮やかさ
+                double lightness = 28.0;   // ダークモードに合う暗めの背景色
 
-            var bgColor = ColorFromHsl(hue, saturation, lightness);
-            var fgColor = ColorFromHsl(hue, saturation, 88.0); // 視認性の高い前景色
+                var bgColor = ColorFromHsl(hue, saturation, lightness);
+                var fgColor = ColorFromHsl(hue, saturation, 88.0); // 視認性の高い前景色
 
-            return (new SolidColorBrush(bgColor), new SolidColorBrush(fgColor));
+                return (new SolidColorBrush(bgColor), new SolidColorBrush(fgColor));
+            });
         }
 
         private void PopulateTagsView()
@@ -72,8 +78,8 @@ namespace sumi
             if (container == null) return;
             container.Children.Clear();
 
-            // 1. "All Notes" item
-            AddSidebarTagItem(container, "All Notes", string.Empty, activeTagFilter == string.Empty, isRight: isRight);
+            // 1. "すべてのメモ" item
+            AddSidebarTagItem(container, "すべてのメモ", string.Empty, activeTagFilter == string.Empty, isRight: isRight);
 
             // 2. "Untagged" item and tag statistics
             var (allTags, tagCounts, untaggedCount) = MemoStorage.GetTagStatistics();
@@ -222,7 +228,6 @@ namespace sumi
             MemoStorage.LastSelectedTag = string.Empty;
             QueueSaveSettings();
             SetSidebarActiveTagFilterUI();
-            SetSidebarView(SidebarView.Tags);
         }
 
         private void ClearRightSidebarActiveTagFilter_Click(object sender, RoutedEventArgs e)
@@ -231,7 +236,6 @@ namespace sumi
             MemoStorage.LastSelectedRightTag = string.Empty;
             QueueSaveSettings();
             SetRightSidebarActiveTagFilterUI();
-            SetRightSidebarView(SidebarView.Tags);
         }
 
         private void SidebarTagSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -267,26 +271,38 @@ namespace sumi
             {
                 foreach (var tag in currentNote.Tags)
                 {
-                    var border = new Border
-                    {
-                        CornerRadius = new CornerRadius(10),
-                        Padding = new Thickness(8, 2, 8, 2),
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-
                     var (bg, fg) = GetTagBrushes(tag);
-                    border.Background = bg;
-
-                    var txt = new TextBlock
+                    var btn = new Button
                     {
-                        Text = tag,
+                        Content = tag,
                         FontSize = 10.5,
                         Foreground = fg,
+                        Background = bg,
+                        BorderThickness = new Thickness(0),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(8, 2, 8, 2),
+                        MinHeight = 0,
+                        MinWidth = 0,
                         VerticalAlignment = VerticalAlignment.Center
                     };
+                    btn.Resources["ButtonBackgroundPointerOver"] = bg;
+                    btn.Resources["ButtonBackgroundPressed"] = bg;
+                    btn.Resources["ButtonForegroundPointerOver"] = fg;
+                    btn.Resources["ButtonForegroundPressed"] = fg;
+                    ToolTipService.SetToolTip(btn, "クリックしてこのタグで絞り込む");
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, $"タグ {tag} で絞り込む");
 
-                    border.Child = txt;
-                    HeaderTagsPanel.Children.Add(border);
+                    string capturedTag = tag;
+                    btn.Click += (s, ev) =>
+                    {
+                        _activeLeftTagFilter = (_activeLeftTagFilter == capturedTag) ? string.Empty : capturedTag;
+                        MemoStorage.LastSelectedTag = _activeLeftTagFilter;
+                        QueueSaveSettings();
+                        SetSidebarActiveTagFilterUI();
+                        SetSidebarView(SidebarView.Notes);
+                    };
+
+                    HeaderTagsPanel.Children.Add(btn);
                 }
             }
         }

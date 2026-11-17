@@ -211,6 +211,10 @@ namespace sumi
                     DeleteModeButton.IsChecked = false;
                 }
             }
+            if (ClearCompletedTasksButton != null)
+            {
+                ClearCompletedTasksButton.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             // Open pane if closed
             if (SidebarSplitView != null && !SidebarSplitView.IsPaneOpen)
@@ -240,6 +244,7 @@ namespace sumi
                     SidebarView.Tasks => "Tasks",
                     SidebarView.AllTasks => "All Tasks",
                     SidebarView.JustDoIt => "Just Do It",
+                    SidebarView.Tags => "Tags",
                     _ => ""
                 };
             }
@@ -266,6 +271,10 @@ namespace sumi
                 {
                     RightDeleteModeButton.IsChecked = false;
                 }
+            }
+            if (RightClearCompletedTasksButton != null)
+            {
+                RightClearCompletedTasksButton.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
             }
 
             // Open pane if closed

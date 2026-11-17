@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -79,9 +78,9 @@ namespace sumi
         private readonly DispatcherQueueTimer _noteSearchTimer;
         private readonly DispatcherQueueTimer _sidebarNoteSearchTimer;
         private readonly DispatcherQueueTimer _rightSidebarNoteSearchTimer;
+        private readonly DispatcherQueueTimer _findRecalcTimer;
 
         // AI fields
-        private static readonly HttpClient _aiHttpClient = AiService.HttpClient;
         private CancellationTokenSource? _aiRewriteCts;
         private string _lastSelectedTextForRewrite = string.Empty;
         private string _lastSelectedPromptForRewrite = string.Empty;
@@ -126,6 +125,10 @@ namespace sumi
             _rightSidebarNoteSearchTimer = this.DispatcherQueue.CreateTimer();
             _rightSidebarNoteSearchTimer.Interval = TimeSpan.FromMilliseconds(150);
             _rightSidebarNoteSearchTimer.Tick += RightSidebarNoteSearchTimer_Tick;
+
+            _findRecalcTimer = this.DispatcherQueue.CreateTimer();
+            _findRecalcTimer.Interval = TimeSpan.FromMilliseconds(150);
+            _findRecalcTimer.Tick += FindRecalcTimer_Tick;
 
             // 設定保存のデバウンスタイマー (500ms)
             _settingsSaveScheduler = new SaveScheduler(
@@ -221,7 +224,15 @@ namespace sumi
 
                 rtfText = TrimTrailingRtfPar(rtfText);
 
-                bool success = await Task.Run(() => MemoStorage.SaveNoteTextAtomicAsync(noteId, plainText, rtfText));
+                bool success = await Task.Run(async () =>
+                {
+                    bool saved = await MemoStorage.SaveNoteTextAtomicAsync(noteId, plainText, rtfText);
+                    if (saved)
+                    {
+                        MemoStorage.SaveMetadata();
+                    }
+                    return saved;
+                });
                 if (success)
                 {
                     _savedRevision = currentRevision;
@@ -297,6 +308,10 @@ namespace sumi
             AutomationProperties.SetName(AiRewriteDialogOverlay, "AIリライト");
             AutomationProperties.SetName(AiRunDialogOverlay, "AI実行");
             AutomationProperties.SetName(AiTaskGenDialogOverlay, "AIタスク生成");
+            AutomationProperties.SetName(ClearCompletedTasksButton, "完了済みタスクを削除");
+            AutomationProperties.SetName(RightClearCompletedTasksButton, "右側の完了済みタスクを削除");
+            AutomationProperties.SetName(WordWrapButton, "右端折り返し切り替え");
+            AutomationProperties.SetName(MatchCaseToggleBtn, "大文字と小文字を区別");
         }
 
         public void ApplySettings()
@@ -313,6 +328,12 @@ namespace sumi
             var fw = GetFontWeight(MemoStorage.FontWeight);
             MemoTextBox.FontWeight = fw;
             PlaceholderTextBlock.FontWeight = fw;
+
+            MemoTextBox.TextWrapping = MemoStorage.IsWordWrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            if (WordWrapButton != null)
+            {
+                WordWrapButton.IsChecked = MemoStorage.IsWordWrap;
+            }
 
             if (!_isInitializing)
             {
@@ -393,6 +414,7 @@ namespace sumi
             if (JustDoItViewContainer != null) JustDoItViewContainer.Visibility = _currentSidebarView == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
             if (TagsViewContainer != null) TagsViewContainer.Visibility = _currentSidebarView == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
             if (DeleteModeButton != null) DeleteModeButton.Visibility = _currentSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
+            if (ClearCompletedTasksButton != null) ClearCompletedTasksButton.Visibility = _currentSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
 
             // タイトル、インジケーター、コンテナの表示状態を更新 (右)
             if (RightPaneTitleTextBlock != null)
@@ -420,6 +442,7 @@ namespace sumi
             if (RightJustDoItTasksViewContainer != null) RightJustDoItTasksViewContainer.Visibility = _currentRightSidebarView == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
             if (RightTagsViewContainer != null) RightTagsViewContainer.Visibility = _currentRightSidebarView == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
             if (RightDeleteModeButton != null) RightDeleteModeButton.Visibility = _currentRightSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
+            if (RightClearCompletedTasksButton != null) RightClearCompletedTasksButton.Visibility = _currentRightSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
 
             SetSidebarActiveTagFilterUI();
             SetRightSidebarActiveTagFilterUI();
@@ -646,11 +669,74 @@ namespace sumi
             var shiftState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift);
             bool isShiftDown = (shiftState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
 
+            if (!isCtrlDown && !isShiftDown && e.Key == Windows.System.VirtualKey.Escape)
+            {
+                if (AiRewriteDialogOverlay != null && AiRewriteDialogOverlay.Visibility == Visibility.Visible)
+                {
+                    AiRewriteDialogClose_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (AiRunDialogOverlay != null && AiRunDialogOverlay.Visibility == Visibility.Visible)
+                {
+                    AiRunDialogClose_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (AiTaskGenDialogOverlay != null && AiTaskGenDialogOverlay.Visibility == Visibility.Visible)
+                {
+                    AiTaskGenDialogClose_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (FindReplacePanel != null && FindReplacePanel.Visibility == Visibility.Visible)
+                {
+                    CloseFindReplace_Click(null, null);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
             if (isCtrlDown)
             {
                 if (e.Key == Windows.System.VirtualKey.F)
                 {
-                    ShowFindReplace(showReplace: false);
+                    if (isShiftDown)
+                    {
+                        if (SidebarSplitView != null && SidebarSplitView.IsPaneOpen)
+                        {
+                            if (_currentSidebarView == SidebarView.Notes)
+                            {
+                                SidebarNoteSearchBox?.Focus(FocusState.Programmatic);
+                                SidebarNoteSearchBox?.SelectAll();
+                            }
+                            else
+                            {
+                                SetSidebarView(SidebarView.Notes);
+                            }
+                        }
+                        else if (NotesFlyout != null && NotesButton != null)
+                        {
+                            if (NotesFlyout.IsOpen)
+                            {
+                                NoteSearchBox?.Focus(FocusState.Programmatic);
+                                NoteSearchBox?.SelectAll();
+                            }
+                            else
+                            {
+                                NotesFlyout.ShowAt(NotesButton);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        ShowFindReplace(showReplace: false);
+                    }
+                    e.Handled = true;
+                }
+                else if (e.Key == Windows.System.VirtualKey.N && !isShiftDown)
+                {
+                    NewButton_Click(NewButton, new RoutedEventArgs());
                     e.Handled = true;
                 }
                 else if (e.Key == Windows.System.VirtualKey.H)
@@ -667,7 +753,14 @@ namespace sumi
                 }
                 else if (e.Key == Windows.System.VirtualKey.D)
                 {
-                    DeleteCurrentNote();
+                    if (DeleteConfirmFlyout != null && DeleteCurrentNoteButton != null)
+                    {
+                        DeleteConfirmFlyout.ShowAt(DeleteCurrentNoteButton);
+                    }
+                    else
+                    {
+                        DeleteCurrentNote();
+                    }
                     e.Handled = true;
                 }
                 else if (e.Key == (Windows.System.VirtualKey)188) // Comma ','
@@ -931,6 +1024,8 @@ namespace sumi
                     _sidebarNoteSearchTimer.Tick -= SidebarNoteSearchTimer_Tick;
                     _rightSidebarNoteSearchTimer.Stop();
                     _rightSidebarNoteSearchTimer.Tick -= RightSidebarNoteSearchTimer_Tick;
+                    _findRecalcTimer.Stop();
+                    _findRecalcTimer.Tick -= FindRecalcTimer_Tick;
 
                     if (_highlightTimer != null)
                     {

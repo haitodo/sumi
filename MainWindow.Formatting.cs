@@ -95,40 +95,7 @@ namespace sumi
                     while (true)
                     {
                         paraRange.Expand(TextRangeUnit.Paragraph);
-
-                        float paraFontSize = paraRange.CharacterFormat.Size;
-
-                        // ★修正ポイント：サイズが混在して NaN になる場合、段落の「先頭」のサイズを取得する
-                        if (float.IsNaN(paraFontSize) || paraFontSize <= 0)
-                        {
-                            var temp = paraRange.GetClone();
-                            temp.Collapse(true); // 選択範囲を段落の先頭に畳む
-                            paraFontSize = temp.CharacterFormat.Size;
-
-                            // それでも取得できない場合はデフォルトサイズ
-                            if (float.IsNaN(paraFontSize) || paraFontSize <= 0)
-                            {
-                                paraFontSize = (float)MemoStorage.FontSize;
-                            }
-                        }
-
-                        // 先頭の文字が見出しサイズ（H1:24 または H2:18）かどうかで余白を分ける
-                        if (paraFontSize == 24 || paraFontSize == 18)
-                        {
-                            // 見出しの場合は上部余白を0、下部余白を設定値にする
-                            paraRange.ParagraphFormat.SpaceBefore = 0.0f;
-                            paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
-                        }
-                        else
-                        {
-                            // 通常テキストの場合は上下の余白を詰める
-                            paraRange.ParagraphFormat.SpaceBefore = 4.5f;
-                            paraRange.ParagraphFormat.SpaceAfter = 1.5f;
-                        }
-
-                        // 下側をクリッピングする
-                        float exactLineHeight = (float)(paraFontSize * 1.5f * lineSpacing);
-                        paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
+                        ApplyParagraphTheme(paraRange, lineSpacing);
 
                         int moved = paraRange.Move(TextRangeUnit.Paragraph, 1);
                         if (moved <= 0) break;
@@ -137,7 +104,87 @@ namespace sumi
                 else
                 {
                     range.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
+                    range.ParagraphFormat.SpaceBefore = 0.0f;
                     range.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
+                }
+            }
+            finally
+            {
+                doc.ApplyDisplayUpdates();
+            }
+        }
+
+        private void ApplyParagraphTheme(ITextRange paraRange, float lineSpacing)
+        {
+            if (lineSpacing < 1.0f)
+            {
+                float paraFontSize = paraRange.CharacterFormat.Size;
+
+                // サイズが混在して NaN になる場合、段落の先頭のサイズを取得する
+                if (float.IsNaN(paraFontSize) || paraFontSize <= 0)
+                {
+                    var temp = paraRange.GetClone();
+                    temp.Collapse(true);
+                    paraFontSize = temp.CharacterFormat.Size;
+
+                    if (float.IsNaN(paraFontSize) || paraFontSize <= 0)
+                    {
+                        paraFontSize = (float)MemoStorage.FontSize;
+                    }
+                }
+
+                if (IsHeadingFontSize(paraFontSize))
+                {
+                    paraRange.ParagraphFormat.SpaceBefore = 0.0f;
+                    paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
+                }
+                else
+                {
+                    paraRange.ParagraphFormat.SpaceBefore = 4.5f;
+                    paraRange.ParagraphFormat.SpaceAfter = 1.5f;
+                }
+
+                float exactLineHeight = (float)(paraFontSize * 1.5f * lineSpacing);
+                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
+            }
+            else
+            {
+                paraRange.ParagraphFormat.SpaceBefore = 0.0f;
+                paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
+                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
+            }
+        }
+
+        private void ApplyEditorThemeToRange(int start, int end)
+        {
+            if (MemoTextBox == null) return;
+            if (end < start) (start, end) = (end, start);
+
+            var doc = MemoTextBox.Document;
+            int maxLen = doc.GetRange(0, int.MaxValue).Length;
+            start = Math.Clamp(start, 0, maxLen);
+            end = Math.Clamp(end, start, maxLen);
+
+            doc.BatchDisplayUpdates();
+            try
+            {
+                if (end > start)
+                {
+                    ApplyDefaultFontToNonHeadingRuns(doc, start, end);
+                    UpdateRangeWeight(doc, start, end, GetDefaultFontWeight(), GetBoldFontWeight());
+                }
+
+                float lineSpacing = (float)MemoStorage.LineSpacing;
+                var paraRange = doc.GetRange(start, start);
+                while (true)
+                {
+                    paraRange.Expand(TextRangeUnit.Paragraph);
+                    ApplyParagraphTheme(paraRange, lineSpacing);
+
+                    if (paraRange.EndPosition > end) break;
+                    int prevStart = paraRange.StartPosition;
+                    int moved = paraRange.Move(TextRangeUnit.Paragraph, 1);
+                    if (moved <= 0 || paraRange.StartPosition <= prevStart) break;
                 }
             }
             finally
@@ -307,13 +354,17 @@ namespace sumi
         /// </summary>
         private void WordWrapButton_Click(object sender, RoutedEventArgs e)
         {
-            MemoTextBox.TextWrapping = MemoTextBox.TextWrapping == TextWrapping.Wrap ? TextWrapping.NoWrap : TextWrapping.Wrap;
+            bool wrap = WordWrapButton?.IsChecked ?? (MemoTextBox.TextWrapping != TextWrapping.Wrap);
+            MemoStorage.IsWordWrap = wrap;
+            MemoTextBox.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            QueueSaveSettings();
         }
 
         private void MemoTextBox_SelectionChanged(object sender, RoutedEventArgs e)
         {
             if (_isRestoring || _isInitializing) return;
             UpdateFormatButtonStates();
+            UpdateCharCountWithSelection();
         }
 
         private void UpdateFormatButtonStates()
@@ -354,6 +405,17 @@ namespace sumi
             bool isCtrlDown = (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
             var shiftState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift);
             bool isShiftDown = (shiftState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
+            var altState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu);
+            bool isAltDown = (altState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
+
+            if (!isCtrlDown && !isShiftDown && !isAltDown && e.Key == Windows.System.VirtualKey.Space)
+            {
+                if (TryApplyMarkdownAutoFormatOnSpace())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
 
             if (isCtrlDown)
             {
@@ -399,12 +461,20 @@ namespace sumi
                     ShowFindReplace(showReplace: true);
                     e.Handled = true;
                 }
-                // 見出し1 (Ctrl + 1)
+                // 貼り付け (Ctrl + V / Ctrl + Shift + V)
                 else if (e.Key == Windows.System.VirtualKey.V)
                 {
-                    PasteWithEditorDefaults();
+                    if (isShiftDown)
+                    {
+                        PasteAsPlainText();
+                    }
+                    else
+                    {
+                        PasteWithEditorDefaults();
+                    }
                     e.Handled = true;
                 }
+                // 見出し1 (Ctrl + 1)
                 else if (e.Key == Windows.System.VirtualKey.Number1)
                 {
                     FormatHeading1_Click(null, null);
@@ -429,14 +499,95 @@ namespace sumi
             }
         }
 
+        private bool TryApplyMarkdownAutoFormatOnSpace()
+        {
+            if (MemoTextBox == null || MemoTextBox.IsReadOnly) return false;
+
+            var selection = MemoTextBox.Document.Selection;
+            if (selection == null || selection.StartPosition != selection.EndPosition) return false;
+
+            var doc = MemoTextBox.Document;
+            var lineRange = doc.GetRange(selection.StartPosition, selection.StartPosition);
+            lineRange.Expand(TextRangeUnit.Paragraph);
+            int lineStart = lineRange.StartPosition;
+            if (selection.StartPosition <= lineStart) return false;
+
+            var prefixRange = doc.GetRange(lineStart, selection.StartPosition);
+            string prefix = prefixRange.Text ?? string.Empty;
+            if (prefix != "#" && prefix != "##" && prefix != "-" && prefix != "*" && prefix != "1.")
+            {
+                return false;
+            }
+
+            prefixRange.Text = string.Empty;
+            selection.SetRange(lineStart, lineStart);
+
+            if (prefix == "#")
+            {
+                ApplyHeadingFormatting(24, forceState: true);
+            }
+            else if (prefix == "##")
+            {
+                ApplyHeadingFormatting(18, forceState: true);
+            }
+            else if (prefix == "-" || prefix == "*")
+            {
+                if (selection.ParagraphFormat.ListType != MarkerType.Bullet)
+                {
+                    FormatBulletList_Click(null, null);
+                }
+            }
+            else if (prefix == "1.")
+            {
+                if (selection.ParagraphFormat.ListType != MarkerType.Arabic)
+                {
+                    FormatNumberList_Click(null, null);
+                }
+            }
+
+            return true;
+        }
+
         private void PasteWithEditorDefaults()
         {
             var selection = MemoTextBox.Document.Selection;
             if (selection == null) return;
 
+            int start = Math.Min(selection.StartPosition, selection.EndPosition);
             selection.Paste(0);
-            ApplyGlobalThemeToEditor();
+            int end = Math.Max(start, selection.EndPosition);
+            ApplyEditorThemeToRange(start, end);
             MarkAsDirty();
+        }
+
+        private async void PasteAsPlainText()
+        {
+            var selection = MemoTextBox.Document.Selection;
+            if (selection == null || MemoTextBox.IsReadOnly) return;
+
+            try
+            {
+                var package = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+                if (package == null || !package.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
+                {
+                    return;
+                }
+
+                string text = await package.GetTextAsync();
+                if (string.IsNullOrEmpty(text)) return;
+
+                int start = Math.Min(selection.StartPosition, selection.EndPosition);
+                selection.SetText(TextSetOptions.None, text);
+                int end = selection.EndPosition;
+                selection.SetRange(end, end);
+                ApplyEditorThemeToRange(start, end);
+                UpdateFormatButtonStates();
+                MarkAsDirty();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[PasteAsPlainText Error] {ex.Message}");
+            }
         }
 
         private void FormatBold_Click(object sender, RoutedEventArgs e)
@@ -593,123 +744,84 @@ namespace sumi
 
         private void FormatHeading1_Click(object? sender, RoutedEventArgs? e)
         {
-            var selection = MemoTextBox.Document.Selection;
-            if (selection == null) return;
-
-            // 1. 自動追跡可能なクローンを使って現在の選択範囲を保存
-            var savedSelection = selection.GetClone();
-
-            // 2. 選択範囲のサイズからトグル状態を判定
-            float currentSize = selection.CharacterFormat.Size;
-            if (float.IsNaN(currentSize) || currentSize <= 0)
-            {
-                var temp = selection.GetClone();
-                temp.Collapse(true);
-                currentSize = temp.CharacterFormat.Size;
-            }
-
-            bool isCurrentlyH1 = (currentSize == 24);
-
-            float targetSize = isCurrentlyH1 ? (float)MemoStorage.FontSize : 24;
-            var boldEffect = isCurrentlyH1 ? GetDefaultBoldEffect() : FormatEffect.On;
-            ushort targetWeight = isCurrentlyH1 ? GetDefaultFontWeight() : GetBoldFontWeight();
-
-            // 3. 選択された文字列（selection）に対してフォントとウェイトを適用
-            selection.CharacterFormat.Size = targetSize;
-            selection.CharacterFormat.Bold = boldEffect;
-            selection.CharacterFormat.Weight = targetWeight;
-
-            // 4. 選択範囲が含まれる段落全体を特定し、適用した targetSize に基づいて行高をダイレクトに設定
-            var paraRange = MemoTextBox.Document.GetRange(selection.StartPosition, selection.EndPosition);
-            paraRange.Expand(TextRangeUnit.Paragraph);
-
-            float lineSpacing = (float)MemoStorage.LineSpacing;
-            if (lineSpacing < 1.0f)
-            {
-                float exactLineHeight = (float)(targetSize * 1.5f * lineSpacing);
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
-            }
-            else
-            {
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
-            }
-            if (isCurrentlyH1)
-            {
-                // H2を解除して通常テキストに戻る場合は、装飾クリアと同じタイトな余白にリセットする
-                paraRange.ParagraphFormat.SpaceBefore = 4.5f;
-                paraRange.ParagraphFormat.SpaceAfter = 1.5f;
-            }
-            else
-            {
-                // H2見出しにする場合
-                paraRange.ParagraphFormat.SpaceBefore = 0.0f;
-                paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
-            }
-
-            // 5. 選択範囲（カーソル位置）を正確に復元
-            selection.SetRange(savedSelection.StartPosition, savedSelection.EndPosition);
-
-            MemoTextBox.Focus(FocusState.Programmatic);
-            UpdateFormatButtonStates();
-            MarkAsDirty();
+            ApplyHeadingFormatting(24);
         }
 
         private void FormatHeading2_Click(object? sender, RoutedEventArgs? e)
         {
+            ApplyHeadingFormatting(18);
+        }
+
+        private void ApplyHeadingFormatting(float headingSize, bool? forceState = null)
+        {
             var selection = MemoTextBox.Document.Selection;
             if (selection == null) return;
 
-            // 1. 自動追跡可能なクローンを使って現在の選択範囲を保存
+            var doc = MemoTextBox.Document;
             var savedSelection = selection.GetClone();
 
-            // 2. 選択範囲のサイズからトグル状態を判定
-            float currentSize = selection.CharacterFormat.Size;
+            bool hadEmptySelection = selection.StartPosition == selection.EndPosition;
+            var paraRange = doc.GetRange(selection.StartPosition, selection.EndPosition);
+            paraRange.Expand(TextRangeUnit.Paragraph);
+
+            ITextRange charTargetRange = selection;
+            if (hadEmptySelection)
+            {
+                var visibleParaRange = paraRange.GetClone();
+                string pText = visibleParaRange.Text ?? string.Empty;
+                int trimLen = 0;
+                if (pText.EndsWith("\r\n")) trimLen = 2;
+                else if (pText.EndsWith("\r") || pText.EndsWith("\n")) trimLen = 1;
+
+                if (visibleParaRange.EndPosition - trimLen > visibleParaRange.StartPosition)
+                {
+                    visibleParaRange.EndPosition -= trimLen;
+                    charTargetRange = visibleParaRange;
+                }
+            }
+
+            float currentSize = charTargetRange.CharacterFormat.Size;
             if (float.IsNaN(currentSize) || currentSize <= 0)
             {
-                var temp = selection.GetClone();
+                var temp = charTargetRange.GetClone();
                 temp.Collapse(true);
                 currentSize = temp.CharacterFormat.Size;
             }
 
-            bool isCurrentlyH2 = (currentSize == 18);
+            bool isCurrentlyHeading = Math.Abs(currentSize - headingSize) < 0.01f;
+            bool applyHeading = forceState ?? !isCurrentlyHeading;
 
-            float targetSize = isCurrentlyH2 ? (float)MemoStorage.FontSize : 18;
-            var boldEffect = isCurrentlyH2 ? GetDefaultBoldEffect() : FormatEffect.On;
-            ushort targetWeight = isCurrentlyH2 ? GetDefaultFontWeight() : GetBoldFontWeight();
+            float targetSize = applyHeading ? headingSize : (float)MemoStorage.FontSize;
+            var boldEffect = applyHeading ? FormatEffect.On : GetDefaultBoldEffect();
+            ushort targetWeight = applyHeading ? GetBoldFontWeight() : GetDefaultFontWeight();
 
-            // 3. 選択された文字列（selection）に対してフォントとウェイトを適用
-            selection.CharacterFormat.Size = targetSize;
-            selection.CharacterFormat.Bold = boldEffect;
-            selection.CharacterFormat.Weight = targetWeight;
-
-            // 4. 選択範囲が含まれる段落全体を特定し、適用した targetSize に基づいて行高をダイレクトに設定
-            var paraRange = MemoTextBox.Document.GetRange(selection.StartPosition, selection.EndPosition);
-            paraRange.Expand(TextRangeUnit.Paragraph);
+            charTargetRange.CharacterFormat.Size = targetSize;
+            charTargetRange.CharacterFormat.Bold = boldEffect;
+            charTargetRange.CharacterFormat.Weight = targetWeight;
 
             float lineSpacing = (float)MemoStorage.LineSpacing;
             if (lineSpacing < 1.0f)
             {
                 float exactLineHeight = (float)(targetSize * 1.5f * lineSpacing);
                 paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
+                if (applyHeading)
+                {
+                    paraRange.ParagraphFormat.SpaceBefore = 0.0f;
+                    paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
+                }
+                else
+                {
+                    paraRange.ParagraphFormat.SpaceBefore = 4.5f;
+                    paraRange.ParagraphFormat.SpaceAfter = 1.5f;
+                }
             }
             else
             {
                 paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
-            }
-            if (isCurrentlyH2)
-            {
-                // H1を解除して通常テキストに戻る場合は、装飾クリアと同じタイトな余白にリセットする
-                paraRange.ParagraphFormat.SpaceBefore = 4.5f;
-                paraRange.ParagraphFormat.SpaceAfter = 1.5f;
-            }
-            else
-            {
-                // H1見出しにする場合は、設定に準拠した余白（または見出し用の余白）にする
                 paraRange.ParagraphFormat.SpaceBefore = 0.0f;
                 paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
             }
 
-            // 5. 選択範囲（カーソル位置）を正確に復元
             selection.SetRange(savedSelection.StartPosition, savedSelection.EndPosition);
 
             MemoTextBox.Focus(FocusState.Programmatic);
@@ -755,6 +867,7 @@ namespace sumi
 
             // 2. 選択部分の文字装飾を標準に戻す
             var format = selection.CharacterFormat;
+            format.Name = MemoStorage.FontFamily;
             format.Bold = GetDefaultBoldEffect();
             format.Weight = GetDefaultFontWeight();
             format.Italic = FormatEffect.Off;
@@ -765,17 +878,24 @@ namespace sumi
 
             selection.ParagraphFormat.ListType = MarkerType.None;
 
-            // 3. 選択範囲が含まれる段落全体を特定し、行高をデフォルトにダイレクトにリセット
+            // 3. 選択範囲が含まれる段落全体を特定し、行高をデフォルトにリセット
             var paraRange = MemoTextBox.Document.GetRange(selection.StartPosition, selection.EndPosition);
             paraRange.Expand(TextRangeUnit.Paragraph);
 
-            paraRange.ParagraphFormat.SpaceBefore = 4.5f;
-            paraRange.ParagraphFormat.SpaceAfter = 1.5f;
-
             float lineSpacing = (float)MemoStorage.LineSpacing;
-
-            float exactLineHeight = (float)(MemoStorage.FontSize * 1.5f * lineSpacing);
-            paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
+            if (lineSpacing < 1.0f)
+            {
+                paraRange.ParagraphFormat.SpaceBefore = 4.5f;
+                paraRange.ParagraphFormat.SpaceAfter = 1.5f;
+                float exactLineHeight = (float)(MemoStorage.FontSize * 1.5f * lineSpacing);
+                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
+            }
+            else
+            {
+                paraRange.ParagraphFormat.SpaceBefore = 0.0f;
+                paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
+                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
+            }
             paraRange.ParagraphFormat.ListType = MarkerType.None;
 
             // 4. 選択範囲（カーソル位置）を正確に復元
@@ -790,11 +910,13 @@ namespace sumi
             if (MemoTextBox == null || MemoTextBox.IsReadOnly) return;
 
             var selection = MemoTextBox.Document.Selection;
-            if (selection == null || selection.StartPosition == selection.EndPosition) return;
+            if (selection == null) return;
 
             var doc = MemoTextBox.Document;
-            int start = selection.StartPosition;
-            int end = selection.EndPosition;
+            bool hasSelection = selection.StartPosition != selection.EndPosition;
+            int start = hasSelection ? Math.Min(selection.StartPosition, selection.EndPosition) : 0;
+            int end = hasSelection ? Math.Max(selection.StartPosition, selection.EndPosition) : GetCaretEndPosition();
+            if (end <= start) return;
 
             doc.BatchDisplayUpdates(); // 画面のちらつきを防止
             try
@@ -810,18 +932,30 @@ namespace sumi
                     if (string.IsNullOrWhiteSpace(paraText))
                     {
                         int len = paraRange.EndPosition - paraRange.StartPosition;
+                        if (len <= 0) break;
 
+                        int docLenBefore = doc.GetRange(0, int.MaxValue).Length;
                         // 段落のテキストを空にすることで、太字などの装飾を維持したまま行を削除
                         paraRange.Text = string.Empty;
-                        end -= len;
+                        int docLenAfter = doc.GetRange(0, int.MaxValue).Length;
+                        if (docLenAfter == docLenBefore)
+                        {
+                            int prevStart = paraRange.StartPosition;
+                            int moved = paraRange.Move(TextRangeUnit.Paragraph, 1);
+                            if (moved <= 0 || paraRange.StartPosition <= prevStart) break;
+                            continue;
+                        }
+
+                        end -= (docLenBefore - docLenAfter);
 
                         // 削除後は後続の段落が繰り上がるため位置をリセット
                         paraRange.SetRange(paraRange.StartPosition, paraRange.StartPosition);
                     }
                     else
                     {
+                        int prevStart = paraRange.StartPosition;
                         int moved = paraRange.Move(TextRangeUnit.Paragraph, 1);
-                        if (moved <= 0) break;
+                        if (moved <= 0 || paraRange.StartPosition <= prevStart) break;
                     }
                 }
             }
@@ -830,7 +964,7 @@ namespace sumi
                 doc.ApplyDisplayUpdates();
             }
 
-            ApplyGlobalThemeToEditor();
+            ApplyEditorThemeToRange(start, Math.Max(start, end));
 
             UpdateFormatButtonStates();
             MarkAsDirty();
@@ -842,20 +976,27 @@ namespace sumi
             if (MemoTextBox == null || MemoTextBox.IsReadOnly) return;
 
             var selection = MemoTextBox.Document.Selection;
-            if (selection == null || selection.StartPosition == selection.EndPosition) return;
+            if (selection == null) return;
 
             var doc = MemoTextBox.Document;
-            int start = selection.StartPosition;
+            bool hasSelection = selection.StartPosition != selection.EndPosition;
+            int start = hasSelection ? Math.Min(selection.StartPosition, selection.EndPosition) : 0;
+            int end = hasSelection ? Math.Max(selection.StartPosition, selection.EndPosition) : GetCaretEndPosition();
+            if (end <= start) return;
+
+            var targetRange = hasSelection ? selection : doc.GetRange(start, end);
+            int appliedEnd = start;
 
             doc.BatchDisplayUpdates();
             try
             {
-                string originalText = selection.Text;
+                string originalText = targetRange.Text;
                 if (!string.IsNullOrEmpty(originalText))
                 {
                     string mergedText = RemoveWhitespaceAndNewlines(originalText);
-                    selection.SetText(TextSetOptions.None, mergedText);
-                    selection.SetRange(start, start + mergedText.Length);
+                    targetRange.SetText(TextSetOptions.None, mergedText);
+                    appliedEnd = start + mergedText.Length;
+                    selection.SetRange(start, appliedEnd);
                 }
             }
             finally
@@ -863,7 +1004,7 @@ namespace sumi
                 doc.ApplyDisplayUpdates();
             }
 
-            ApplyGlobalThemeToEditor();
+            ApplyEditorThemeToRange(start, appliedEnd);
 
             UpdateFormatButtonStates();
             MarkAsDirty();
@@ -1038,15 +1179,24 @@ namespace sumi
             pasteItem.Click += (s, args) => PasteWithEditorDefaults();
             pasteItem.IsEnabled = !MemoTextBox.IsReadOnly;
 
+            var pastePlainItem = new MenuFlyoutItem
+            {
+                Text = "書式なしで貼り付け",
+                Icon = new FontIcon { Glyph = "\xE77F", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
+            pastePlainItem.Click += (s, args) => PasteAsPlainText();
+            pastePlainItem.IsEnabled = !MemoTextBox.IsReadOnly;
+
             var selectAllItem = new MenuFlyoutItem { Text = "すべて選択", Icon = new SymbolIcon(Symbol.SelectAll) };
             selectAllItem.Click += (s, args) => selection?.SetRange(0, int.MaxValue);
 
             menu.Items.Add(cutItem);
             menu.Items.Add(copyItem);
             menu.Items.Add(pasteItem);
+            menu.Items.Add(pastePlainItem);
             menu.Items.Add(selectAllItem);
 
-            // --- Web連携コマンド ---
+            // --- Web連携・タスクコマンド ---
             if (hasSelection)
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
@@ -1066,13 +1216,7 @@ namespace sumi
                 menu.Items.Add(searchItem);
 
                 // 2. Webで開く (URL判定)
-                bool isUrl = Uri.TryCreate(selectedText, UriKind.Absolute, out var uriResult)
-                             && (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps);
-
-                if (!isUrl && (selectedText.StartsWith("www.", StringComparison.OrdinalIgnoreCase) || selectedText.Contains(".")))
-                {
-                    isUrl = true; 
-                }
+                bool isUrl = IsValidWebUrl(selectedText);
 
                 var openItem = new MenuFlyoutItem
                 {
@@ -1090,6 +1234,16 @@ namespace sumi
                     OpenUrlInDefaultBrowser(url);
                 };
                 menu.Items.Add(openItem);
+
+                // 3. 選択行をタスクに追加
+                var addToTasksItem = new MenuFlyoutItem
+                {
+                    Text = "選択行をタスクに追加",
+                    Icon = new FontIcon { Glyph = "\xE73E", FontFamily = new FontFamily("Segoe Fluent Icons") }
+                };
+                string capturedSelection = selection?.Text ?? selectedText;
+                addToTasksItem.Click += (s, args) => AddSelectedLinesAsTasks(capturedSelection);
+                menu.Items.Add(addToTasksItem);
             }
 
             // --- テキスト整形コマンド ---
@@ -1111,6 +1265,102 @@ namespace sumi
                 };
                 removeWhitespaceAndNewlinesItem.Click += RemoveWhitespaceAndNewlines_Click;
                 menu.Items.Add(removeWhitespaceAndNewlinesItem);
+            }
+        }
+
+        private static bool IsValidWebUrl(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || text.IndexOfAny(new[] { ' ', '\t', '\r', '\n' }) >= 0)
+            {
+                return false;
+            }
+
+            string candidate = (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                ? text
+                : "https://" + text;
+
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri))
+            {
+                return false;
+            }
+
+            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            {
+                return false;
+            }
+
+            if (uri.HostNameType != UriHostNameType.Dns)
+            {
+                return false;
+            }
+
+            string host = uri.Host;
+            int lastDot = host.LastIndexOf('.');
+            if (lastDot <= 0 || lastDot >= host.Length - 1 || host.StartsWith('.'))
+            {
+                return false;
+            }
+
+            for (int i = lastDot + 1; i < host.Length; i++)
+            {
+                if (char.IsLetter(host[i]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void AddSelectedLinesAsTasks(string selectedText)
+        {
+            NoteData? currentNote = null;
+            lock (MemoStorage.Notes)
+            {
+                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
+            }
+            if (currentNote == null) return;
+
+            MemoStorage.LoadTasksForNoteSync(currentNote);
+            string[] lines = selectedText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            bool addedAny = false;
+
+            foreach (var raw in lines)
+            {
+                string title = raw.Trim();
+                if (title.StartsWith("- [ ]", StringComparison.OrdinalIgnoreCase) ||
+                    title.StartsWith("- [x]", StringComparison.OrdinalIgnoreCase))
+                {
+                    title = title.Substring(5).Trim();
+                }
+                else if (title.StartsWith("- ") || title.StartsWith("* ") || title.StartsWith("・ "))
+                {
+                    title = title.Substring(2).Trim();
+                }
+
+                if (string.IsNullOrWhiteSpace(title)) continue;
+
+                var newTask = new TaskItemViewModel(
+                    Guid.NewGuid().ToString(),
+                    currentNote.Id,
+                    title,
+                    false,
+                    DateTime.UtcNow,
+                    () => OnTaskChanged(currentNote.Id));
+
+                lock (currentNote.Tasks)
+                {
+                    currentNote.Tasks.Add(newTask);
+                }
+                addedAny = true;
+            }
+
+            if (addedAny)
+            {
+                OnTaskChanged(currentNote.Id);
+                PopulateCurrentTasks();
+                PopulateRightCurrentTasks();
             }
         }
 

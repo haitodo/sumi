@@ -241,9 +241,6 @@ namespace sumi
             if (MemoTextBox != null)
             {
                 MemoTextBox.Focus(FocusState.Programmatic);
-                // テキスト末尾にカーソルを移動
-                int pos = GetCaretEndPosition();
-                MemoTextBox.Document.Selection.SetRange(pos, pos);
             }
         }
 
@@ -253,8 +250,8 @@ namespace sumi
             NativeMethods.GetCursorPos(out pos);
 
             IntPtr hMenu = NativeMethods.CreatePopupMenu();
-            NativeMethods.AppendMenu(hMenu, NativeMethods.MF_STRING, (IntPtr)1, "Show");
-            NativeMethods.AppendMenu(hMenu, NativeMethods.MF_STRING, (IntPtr)2, "Quit");
+            NativeMethods.AppendMenu(hMenu, NativeMethods.MF_STRING, (IntPtr)1, "表示");
+            NativeMethods.AppendMenu(hMenu, NativeMethods.MF_STRING, (IntPtr)2, "終了");
 
             NativeMethods.SetForegroundWindow(_hWnd);
             int selected = NativeMethods.TrackPopupMenu(hMenu, NativeMethods.TPM_RETURNCMD | NativeMethods.TPM_LEFTALIGN, pos.X, pos.Y, 0, _hWnd, IntPtr.Zero);

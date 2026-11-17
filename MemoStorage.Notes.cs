@@ -761,19 +761,28 @@ namespace sumi
         /// </summary>
         public static NoteData CreateNewNote()
         {
-            string id = DateTime.UtcNow.Ticks.ToString();
-            var note = new NoteData
-            {
-                Id = id,
-                IsPinned = false,
-                LastOpened = DateTime.UtcNow,
-                Content = string.Empty,
-                Title = "Untitled",
-                CharCount = 0
-            };
+            string id;
+            NoteData note;
 
             lock (Notes)
             {
+                long ticks = DateTime.UtcNow.Ticks;
+                while (Notes.Exists(n => n.Id == ticks.ToString()))
+                {
+                    ticks++;
+                }
+                id = ticks.ToString();
+
+                note = new NoteData
+                {
+                    Id = id,
+                    IsPinned = false,
+                    LastOpened = DateTime.UtcNow,
+                    Content = string.Empty,
+                    Title = "Untitled",
+                    CharCount = 0
+                };
+
                 Notes.Add(note);
                 CurrentNoteId = id;
             }
