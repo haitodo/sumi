@@ -192,7 +192,10 @@ namespace sumi.Services
             await EnsureSuccessAsync(response, cancellationToken);
 
             using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            await ReadCompletionAsync(stream, provider, onDelta, cancellationToken);
+            string? requestId = provider == AiProvider.OpenAI && response.Headers.TryGetValues("x-request-id", out var requestIds)
+                ? requestIds.FirstOrDefault()
+                : null;
+            await ReadCompletionAsync(stream, provider, onDelta, requestId, cancellationToken);
         }
 
         private static HttpRequestMessage CreateCompletionRequest(
@@ -256,15 +259,26 @@ namespace sumi.Services
         }
 
         private static async Task ReadCompletionAsync(
-            Stream stream, AiProvider provider, Action<string> onDelta, CancellationToken cancellationToken)
+            Stream stream, AiProvider provider, Action<string> onDelta, string? requestId, CancellationToken cancellationToken)
         {
             using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
             bool receivedText = false;
+            string? eventName = null;
 
             string? line;
             while ((line = await reader.ReadLineAsync(cancellationToken)) != null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (line.Length == 0)
+                {
+                    eventName = null;
+                    continue;
+                }
+                if (line.StartsWith("event:", StringComparison.Ordinal))
+                {
+                    eventName = line[6..].Trim();
+                    continue;
+                }
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
 
                 string data = line[5..].Trim();
@@ -278,7 +292,11 @@ namespace sumi.Services
                 string? delta;
                 if (provider == AiProvider.OpenAI)
                 {
-                    string? eventType = GetString(payload, "type");
+                    string? eventType = eventName == "error" ? eventName : GetString(payload, "type") ?? eventName;
+                    if (eventType == null && GetProperty(payload, "error").ValueKind == JsonValueKind.Object)
+                    {
+                        eventType = "error";
+                    }
                     if (eventType == "response.completed")
                     {
                         if (!receivedText)
@@ -287,7 +305,7 @@ namespace sumi.Services
                         }
                         return;
                     }
-                    delta = ReadOpenAiDelta(payload, eventType);
+                    delta = ReadOpenAiDelta(payload, eventType, requestId);
                 }
                 else
                 {
@@ -321,7 +339,7 @@ namespace sumi.Services
             }
         }
 
-        private static string? ReadOpenAiDelta(JsonElement payload, string? eventType)
+        private static string? ReadOpenAiDelta(JsonElement payload, string? eventType, string? requestId)
         {
             var response = GetProperty(payload, "response");
             switch (eventType)
@@ -334,14 +352,50 @@ namespace sumi.Services
                         ? "OpenAI の応答がトークン上限に達しました。設定の Max Tokens を増やして再実行してください。"
                         : "OpenAI の応答が途中で終了しました。");
                 case "response.failed":
-                    throw new AiApiException(GetString(GetProperty(response, "error"), "message") ?? "OpenAI の生成に失敗しました。");
+                case "error":
+                    throw CreateOpenAiStreamError(payload, response, eventType, requestId);
                 case "response.refusal.done":
                     throw new AiApiException(GetString(payload, "refusal") ?? "OpenAI はこのリクエストに応答できませんでした。");
-                case "error":
-                    throw new AiApiException(GetString(payload, "message") ?? "OpenAI の生成に失敗しました。");
                 default:
                     return null;
             }
+        }
+
+        private static AiApiException CreateOpenAiStreamError(
+            JsonElement payload, JsonElement response, string eventType, string? requestId)
+        {
+            // Responses のエラーはイベント直下、error、response.error に含まれる。
+            var error = GetProperty(response, "error");
+            if (error.ValueKind != JsonValueKind.Object)
+            {
+                error = GetProperty(payload, "error");
+            }
+
+            string? message = GetString(error, "message") ?? GetString(payload, "message");
+            string? code = GetString(error, "code") ?? GetString(payload, "code") ?? GetString(error, "type");
+            string? parameter = GetString(error, "param") ?? GetString(payload, "param");
+            var detail = new StringBuilder(string.IsNullOrWhiteSpace(message)
+                ? $"OpenAI の生成に失敗しました（{eventType}）。"
+                : message);
+
+            if (!string.IsNullOrWhiteSpace(code))
+            {
+                detail.Append($"\nエラーコード {code}");
+            }
+            if (!string.IsNullOrWhiteSpace(parameter))
+            {
+                detail.Append($"\nパラメーター {parameter}");
+            }
+            if (!string.IsNullOrWhiteSpace(requestId))
+            {
+                detail.Append($"\nリクエストID {requestId}");
+            }
+            else if (GetString(response, "id") is { Length: > 0 } responseId)
+            {
+                detail.Append($"\nレスポンスID {responseId}");
+            }
+
+            return new AiApiException(detail.ToString());
         }
 
         private static JsonElement GetProperty(JsonElement element, string name)
