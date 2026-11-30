@@ -84,6 +84,7 @@
 
                     <Button x:Name="NoteButton"
                 AutomationProperties.Name="メモを開く"
+                Tag="{x:Bind Id}"
                 HorizontalAlignment="Stretch" 
                 HorizontalContentAlignment="Stretch" 
                 Background="#002D2D2D" 
@@ -122,6 +123,7 @@
                                 Width="28" Height="28"
                                 AutomationProperties.Name="{x:Bind PinToolTip}"
                                 ToolTipService.ToolTip="{x:Bind PinToolTip}"
+                                Tag="{x:Bind Id}"
                                 Loaded="PinItemButton_Loaded"
                                 Unloaded="PinItemButton_Unloaded">
                             <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -143,6 +145,7 @@
                                 Width="28" Height="28" FontSize="11"
                                 AutomationProperties.Name="メモを削除"
                                 ToolTipService.ToolTip="削除"
+                                Tag="{x:Bind Id}"
                                 Visibility="{x:Bind DeleteButtonVisibility}"
                                 Loaded="DeleteItemButton_Loaded"
                                 Unloaded="DeleteItemButton_Unloaded" />

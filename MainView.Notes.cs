@@ -230,20 +230,20 @@ namespace sumi
 
         private void NoteItem_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button button && button.DataContext is NoteItemViewModel vm)
+            if (sender is Button { Tag: string id })
             {
-                OnNoteSelected(vm.Id);
+                OnNoteSelected(id);
             }
         }
 
         private void PinItem_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button button && button.DataContext is NoteItemViewModel vm)
+            if (sender is Button { Tag: string id })
             {
                 NoteData? note = null;
                 lock (MemoStorage.Notes)
                 {
-                    note = MemoStorage.Notes.Find(n => n.Id == vm.Id);
+                    note = MemoStorage.Notes.Find(n => n.Id == id);
                 }
                 if (note != null)
                 {
@@ -265,15 +265,15 @@ namespace sumi
 
         private void DeleteItem_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button button && button.DataContext is NoteItemViewModel vm)
+            if (sender is Button { Tag: string id })
             {
-                if (vm.Id == MemoStorage.CurrentNoteId)
+                if (id == MemoStorage.CurrentNoteId)
                 {
                     DeleteCurrentNote();
                 }
                 else
                 {
-                    MemoStorage.DeleteNote(vm.Id);
+                    MemoStorage.DeleteNote(id);
                 }
                 RefreshAllNotesLists();
             }
