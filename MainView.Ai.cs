@@ -9,7 +9,7 @@ using sumi.Services;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
         private const int MaxAiInputCharacters = 20000;
         private bool _isRewriteWholeDocument = false;
@@ -124,6 +124,7 @@ namespace sumi
 
         private void StartAiRewrite(string promptText, string promptName)
         {
+            FindName(nameof(AiRewriteDialogOverlay));
             if (string.IsNullOrWhiteSpace(MemoStorage.AiApiKey))
             {
                 AiRewriteDialogStatusText.Text = "エラー";
@@ -370,7 +371,7 @@ namespace sumi
 
         private void AiRunButton_Click(object sender, RoutedEventArgs e)
         {
-            if (AiRunDialogOverlay == null) return;
+            FindName(nameof(AiRunDialogOverlay));
 
             string selectedText = MemoTextBox.Document.Selection.Text;
             bool hasSelection = !string.IsNullOrEmpty(selectedText);
@@ -574,13 +575,10 @@ namespace sumi
 
         private void AiTaskGenButton_Click(object sender, RoutedEventArgs e)
         {
-            if (AiTaskGenDialogOverlay == null) return;
+            FindName(nameof(AiTaskGenDialogOverlay));
+            AiTaskGenPreviewListView.ItemsSource = _aiTaskGenPreviewItems;
 
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
 
             if (currentNote == null)
             {
@@ -762,11 +760,7 @@ namespace sumi
         {
             _aiTaskGenCts?.Cancel();
 
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
 
             if (currentNote != null)
             {

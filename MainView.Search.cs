@@ -8,7 +8,7 @@ using sumi.Interop;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
         // 検索・置換パネルのドラッグ移動用変数
         private bool _isDraggingFindPanel = false;
@@ -235,6 +235,7 @@ namespace sumi
 
         private void ShowFindReplace(bool showReplace)
         {
+            FindName(nameof(FindReplacePanel));
             ToggleReplaceModeBtn.IsChecked = showReplace;
             ReplaceRow.Visibility = showReplace ? Visibility.Visible : Visibility.Collapsed;
             FindStatusTextBlock.Visibility = Visibility.Collapsed;

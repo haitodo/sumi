@@ -8,87 +8,38 @@ using Microsoft.UI.Xaml.Media;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
         private void OnTaskChanged(string noteId)
         {
-            lock (_dirtyTaskNoteIds)
-            {
-                _dirtyTaskNoteIds.Add(noteId);
-            }
-
-            // Update UncompletedTaskCount in NoteData
-            NoteData? note = null;
-            lock (MemoStorage.Notes)
-            {
-                note = MemoStorage.Notes.Find(n => n.Id == noteId);
-            }
-            if (note != null)
-            {
-                int count = 0;
-                lock (note.Tasks)
-                {
-                    foreach (var t in note.Tasks)
-                    {
-                        if (!t.IsCompleted) count++;
-                    }
-                }
-                note.UncompletedTaskCount = count;
-            }
-
+            var note = noteId == MemoStorage.CurrentNoteId ? MemoStorage.CurrentNote : MemoStorage.Notes.Find(n => n.Id == noteId);
+            if (note == null) return;
+            note.UncompletedTaskCount = note.Tasks.Count(t => !t.IsCompleted);
+            note.JustDoItTaskCount = note.Tasks.Count(t => t.IsJustDoIt);
+            _dirtyTasks[note] = ++_taskRevision;
             _taskSaveScheduler.Schedule();
         }
 
+        private static List<TaskItem> SnapshotTasks(NoteData note) =>
+            note.Tasks.Select(t => new TaskItem
+            {
+                Id = t.Id,
+                Title = t.Title,
+                IsCompleted = t.IsCompleted,
+                IsJustDoIt = t.IsJustDoIt,
+                CreatedAt = t.CreatedAt
+            }).ToList();
+
         private async Task SaveDirtyTasksAsync()
         {
-            List<string> noteIdsToSave;
-            lock (_dirtyTaskNoteIds)
+            foreach (var (note, revision) in _dirtyTasks.ToArray())
             {
-                noteIdsToSave = new List<string>(_dirtyTaskNoteIds);
-                _dirtyTaskNoteIds.Clear();
+                if (_disposedValue) return;
+                bool saved = await MemoStorage.SaveTasksAtomicAsync(note.Id, SnapshotTasks(note));
+                if (saved && _dirtyTasks.GetValueOrDefault(note) == revision)
+                    _dirtyTasks.Remove(note);
             }
-
-            if (noteIdsToSave.Count == 0) return;
-
-            foreach (var noteId in noteIdsToSave)
-            {
-                NoteData? note = null;
-                lock (MemoStorage.Notes)
-                {
-                    note = MemoStorage.Notes.Find(n => n.Id == noteId);
-                }
-                if (note != null)
-                {
-                    List<TaskItem> tasksToSave = new List<TaskItem>();
-                    lock (note.Tasks)
-                    {
-                        foreach (var t in note.Tasks)
-                        {
-                            tasksToSave.Add(new TaskItem
-                            {
-                                Id = t.Id,
-                                Title = t.Title,
-                                IsCompleted = t.IsCompleted,
-                                IsJustDoIt = t.IsJustDoIt,
-                                CreatedAt = t.CreatedAt
-                            });
-                        }
-                    }
-                    // JSON 化とファイル I/O を UI スレッドから切り離す。
-                    bool saved = await Task.Run(() => MemoStorage.SaveTasksAtomicAsync(noteId, tasksToSave));
-                    if (!saved)
-                    {
-                        // Keep the note dirty so a later edit or shutdown can retry the save.
-                        lock (_dirtyTaskNoteIds)
-                        {
-                            _dirtyTaskNoteIds.Add(noteId);
-                        }
-                    }
-                }
-            }
-
-            // Save metadata
-            await Task.Run(() => MemoStorage.SaveMetadata());
+            if (_disposedValue) return;
 
             // Refresh UI list if visible
             this.DispatcherQueue.TryEnqueue(() =>
@@ -133,11 +84,8 @@ namespace sumi
 
         private void PopulateCurrentTasks(ItemsControl? tasksListView)
         {
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            if (tasksListView == null) return;
+            var currentNote = MemoStorage.CurrentNote;
 
             if (currentNote != null)
             {
@@ -166,15 +114,11 @@ namespace sumi
 
         private void PopulateAllTasks(ItemsControl? groupsControl)
         {
+            if (groupsControl == null) return;
             var groups = new List<AllTasksGroupViewModel>();
-            List<NoteData> notes;
-            lock (MemoStorage.Notes)
+            foreach (var note in MemoStorage.Notes)
             {
-                notes = new List<NoteData>(MemoStorage.Notes);
-            }
-
-            foreach (var note in notes)
-            {
+                if (note.UncompletedTaskCount == 0) continue;
                 MemoStorage.LoadTasksForNoteSync(note);
                 var uncompletedTasks = new ObservableCollection<TaskItemViewModel>();
                 lock (note.Tasks)
@@ -217,14 +161,9 @@ namespace sumi
         private void PopulateJustDoItTasks()
         {
             var groups = new List<AllTasksGroupViewModel>();
-            List<NoteData> notes;
-            lock (MemoStorage.Notes)
+            foreach (var note in MemoStorage.Notes)
             {
-                notes = new List<NoteData>(MemoStorage.Notes);
-            }
-
-            foreach (var note in notes)
-            {
+                if (note.JustDoItTaskCount == 0) continue;
                 MemoStorage.LoadTasksForNoteSync(note);
                 var justDoItTasks = new ObservableCollection<TaskItemViewModel>();
                 lock (note.Tasks)
@@ -287,11 +226,7 @@ namespace sumi
             string text = taskTextBox.Text.Trim();
             if (string.IsNullOrEmpty(text)) return;
 
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
             if (currentNote == null) return;
 
             MemoStorage.LoadTasksForNoteSync(currentNote);
@@ -354,11 +289,7 @@ namespace sumi
 
         private void ClearCompletedTasks_Click(object sender, RoutedEventArgs e)
         {
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
             if (currentNote == null) return;
 
             MemoStorage.LoadTasksForNoteSync(currentNote);

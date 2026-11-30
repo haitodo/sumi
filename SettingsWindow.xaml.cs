@@ -73,7 +73,7 @@ namespace sumi
             if (!_isOwnerSet)
             {
                 var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-                var mainHwnd = MainWindow.Instance != null ? WinRT.Interop.WindowNative.GetWindowHandle(MainWindow.Instance) : IntPtr.Zero;
+                var mainHwnd = MainView.Instance != null ? WinRT.Interop.WindowNative.GetWindowHandle(MainView.Instance.HostWindow) : IntPtr.Zero;
                 if (mainHwnd != IntPtr.Zero)
                 {
                     // Win32 GWL_HWNDPARENT によるオーナーシップ設定（前面維持の基本）
@@ -228,8 +228,8 @@ namespace sumi
             if (FontComboBox.SelectedItem is string font)
             {
                 MemoStorage.FontFamily = font;
-                MainWindow.Instance?.ApplySettings();
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.ApplySettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -239,8 +239,8 @@ namespace sumi
             if (FontWeightComboBox.SelectedItem is string weight)
             {
                 MemoStorage.FontWeight = weight;
-                MainWindow.Instance?.ApplySettings();
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.ApplySettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -253,8 +253,8 @@ namespace sumi
                 FontSizeValueText.Text = size.ToString("0.0");
             }
             MemoStorage.FontSize = size;
-            MainWindow.Instance?.ApplySettings();
-            MainWindow.Instance?.QueueSaveSettings();
+            MainView.Instance?.ApplySettings();
+            MainView.Instance?.QueueSaveSettings();
         }
 
         private void FontSizeDecreaseButton_Click(object sender, RoutedEventArgs e)
@@ -273,8 +273,8 @@ namespace sumi
             if (LineSpacingComboBox.SelectedItem is string val && double.TryParse(val, out double ls))
             {
                 MemoStorage.LineSpacing = ls;
-                MainWindow.Instance?.ApplySettings();
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.ApplySettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -290,8 +290,8 @@ namespace sumi
                 if (Math.Abs(MemoStorage.LineSpacing - ls) > 0.01)
                 {
                     MemoStorage.LineSpacing = ls;
-                    MainWindow.Instance?.ApplySettings();
-                    MainWindow.Instance?.QueueSaveSettings();
+                    MainView.Instance?.ApplySettings();
+                    MainView.Instance?.QueueSaveSettings();
                 }
                 
                 // 選択アイテムとテキストボックスを整合させる
@@ -351,8 +351,8 @@ namespace sumi
             if (ParagraphSpacingComboBox.SelectedItem is string val && double.TryParse(val, out double ps))
             {
                 MemoStorage.ParagraphSpacing = ps;
-                MainWindow.Instance?.ApplySettings();
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.ApplySettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -368,8 +368,8 @@ namespace sumi
                 if (Math.Abs(MemoStorage.ParagraphSpacing - ps) > 0.1)
                 {
                     MemoStorage.ParagraphSpacing = ps;
-                    MainWindow.Instance?.ApplySettings();
-                    MainWindow.Instance?.QueueSaveSettings();
+                    MainView.Instance?.ApplySettings();
+                    MainView.Instance?.QueueSaveSettings();
                 }
                 
                 string? matchingItem = FindMatchingSpacingOption(ParagraphSpacingComboBox, ps, 0.1);
@@ -420,8 +420,8 @@ namespace sumi
                 OpacityValueText.Text = $"{(int)opacity}%";
             }
             MemoStorage.Opacity = opacity;
-            MainWindow.Instance?.ApplySettings();
-            MainWindow.Instance?.QueueSaveSettings();
+            MainView.Instance?.ApplySettings();
+            MainView.Instance?.QueueSaveSettings();
         }
 
         private void OpacityDecreaseButton_Click(object sender, RoutedEventArgs e)
@@ -440,8 +440,8 @@ namespace sumi
             if (sender is ToggleSwitch toggle)
             {
                 MemoStorage.IsAlwaysOnTop = toggle.IsOn;
-                MainWindow.Instance?.ApplySettings();
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.ApplySettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -451,8 +451,8 @@ namespace sumi
             if (sender is ToggleSwitch ts)
             {
                 MemoStorage.ShowDeleteButton = ts.IsOn;
-                MainWindow.Instance?.RefreshAllNotesLists();
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.RefreshAllNotesLists();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -465,8 +465,8 @@ namespace sumi
                 RecentNotesCountValueText.Text = count.ToString();
             }
             MemoStorage.RecentNotesCount = count;
-            MainWindow.Instance?.RefreshAllNotesLists();
-            MainWindow.Instance?.QueueSaveSettings();
+            MainView.Instance?.RefreshAllNotesLists();
+            MainView.Instance?.QueueSaveSettings();
         }
 
         private void RecentNotesCountDecreaseButton_Click(object sender, RoutedEventArgs e)
@@ -486,7 +486,7 @@ namespace sumi
         private void HotKeyFlyout_Opened(object sender, object e)
         {
             // 一時的にグローバルホットキーを無効化
-            MainWindow.Instance?.UnregisterMainWindowHotKeys();
+            MainView.Instance?.UnregisterMainWindowHotKeys();
 
             if (sender is Flyout flyout)
             {
@@ -509,7 +509,7 @@ namespace sumi
 
         private void HotKeyFlyout_Closed(object sender, object e)
         {
-            MainWindow.Instance?.UpdateMainWindowHotKeys();
+            MainView.Instance?.UpdateMainWindowHotKeys();
         }
 
         private void HotKeyInput_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
@@ -620,12 +620,12 @@ namespace sumi
             string val = LaunchHotKeyInput.Text;
             string previous = MemoStorage.LaunchHotKey;
             MemoStorage.LaunchHotKey = val;
-            if (MainWindow.Instance != null && !MainWindow.Instance.UpdateMainWindowHotKeys())
+            if (MainView.Instance != null && !MainView.Instance.UpdateMainWindowHotKeys())
             {
                 MemoStorage.LaunchHotKey = previous;
-                LaunchHotKeyErrorText.Text = MainWindow.Instance.LastHotKeyError ?? "ショートカットを登録できませんでした。";
+                LaunchHotKeyErrorText.Text = MainView.Instance.LastHotKeyError ?? "ショートカットを登録できませんでした。";
                 LaunchHotKeyErrorText.Visibility = Visibility.Visible;
-                MainWindow.Instance.UpdateMainWindowHotKeys();
+                MainView.Instance.UpdateMainWindowHotKeys();
                 return;
             }
             MemoStorage.SaveSettings();
@@ -638,12 +638,12 @@ namespace sumi
             string val = QuitHotKeyInput.Text;
             string previous = MemoStorage.QuitHotKey;
             MemoStorage.QuitHotKey = val;
-            if (MainWindow.Instance != null && !MainWindow.Instance.UpdateMainWindowHotKeys())
+            if (MainView.Instance != null && !MainView.Instance.UpdateMainWindowHotKeys())
             {
                 MemoStorage.QuitHotKey = previous;
-                QuitHotKeyErrorText.Text = MainWindow.Instance.LastHotKeyError ?? "ショートカットを登録できませんでした。";
+                QuitHotKeyErrorText.Text = MainView.Instance.LastHotKeyError ?? "ショートカットを登録できませんでした。";
                 QuitHotKeyErrorText.Visibility = Visibility.Visible;
-                MainWindow.Instance.UpdateMainWindowHotKeys();
+                MainView.Instance.UpdateMainWindowHotKeys();
                 return;
             }
             MemoStorage.SaveSettings();
@@ -658,7 +658,7 @@ namespace sumi
             if (MemoStorage.AiApiKey != AiApiKeyBox.Password)
             {
                 MemoStorage.AiApiKey = AiApiKeyBox.Password;
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -667,7 +667,7 @@ namespace sumi
             if (MemoStorage.AiModelName != AiModelNameBox.Text)
             {
                 MemoStorage.AiModelName = AiModelNameBox.Text;
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -680,7 +680,7 @@ namespace sumi
                 AiTemperatureValueText.Text = val.ToString("0.0");
             }
             MemoStorage.AiTemperature = val;
-            MainWindow.Instance?.QueueSaveSettings();
+            MainView.Instance?.QueueSaveSettings();
         }
 
         private void AiMaxTokensBox_LostFocus(object sender, RoutedEventArgs e)
@@ -691,7 +691,7 @@ namespace sumi
                 if (MemoStorage.AiMaxTokens != clamped)
                 {
                     MemoStorage.AiMaxTokens = clamped;
-                    MainWindow.Instance?.QueueSaveSettings();
+                    MainView.Instance?.QueueSaveSettings();
                 }
                 AiMaxTokensBox.Text = clamped.ToString();
             }
@@ -706,7 +706,7 @@ namespace sumi
             if (MemoStorage.AiSystemPrompt != AiSystemPromptBox.Text)
             {
                 MemoStorage.AiSystemPrompt = AiSystemPromptBox.Text;
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 
@@ -741,7 +741,7 @@ namespace sumi
 
             if (changed)
             {
-                MainWindow.Instance?.QueueSaveSettings();
+                MainView.Instance?.QueueSaveSettings();
             }
         }
 

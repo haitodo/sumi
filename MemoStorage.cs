@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using Microsoft.Data.Sqlite;
+using sumi.Services;
 
 namespace sumi
 {
@@ -11,21 +13,20 @@ namespace sumi
     public static partial class MemoStorage
     {
         public static readonly string FolderPath;
-        private static readonly string FilePath; // 互換性・移行用
         private static readonly string WindowDatPath;
         private static readonly string WindowDatTempPath;
-        public static readonly string NotesFolderPath;
-        private static readonly string NotesDatPath;
-        private static readonly string NotesJsonPath;
+        private static readonly string ConnectionString;
         private static readonly string SettingsPath;
         private static readonly string AiPromptsPath;
 
         // 文字コードのキャッシュ (アロケーション排除)
         private static readonly UTF8Encoding Utf8NoBom = new(false);
 
-        // インメモリの全メモキャッシュ
-        public static List<NoteData> Notes { get; } = new();
-        public static string CurrentNoteId { get; set; } = string.Empty;
+        // The editor owns these models. Load the catalog only when a view needs it.
+        private static List<NoteData>? _notes;
+        public static List<NoteData> Notes => _notes ??= ReadCatalog();
+        public static NoteData CurrentNote { get; private set; } = null!;
+        public static string CurrentNoteId => CurrentNote?.Id ?? string.Empty;
 
         // 設定の定義（デフォルト値）
         public static string FontFamily { get; set; } = "Noto Sans JP";
@@ -53,35 +54,37 @@ namespace sumi
         public static bool IsWordWrap { get; set; } = true;
 
         // AI Settings
-        public static string AiApiKey { get; set; } = string.Empty;
+        private static string _protectedApiKey = string.Empty;
+        private static string? _apiKey;
+        public static string AiApiKey
+        {
+            get => _apiKey ??= SecretProtection.Unprotect(_protectedApiKey);
+            set
+            {
+                _protectedApiKey = SecretProtection.Protect(value);
+                _apiKey = value;
+            }
+        }
         public static string AiModelName { get; set; } = "openai/gpt-4o-mini";
         public static double AiTemperature { get; set; } = 0.7;
         public static int AiMaxTokens { get; set; } = 2000;
         public static string AiSystemPrompt { get; set; } = "あなたは優秀な文章推敲アシスタントです。";
-        public static List<AiPromptItem> AiPrompts { get; set; } = new();
+        private static List<AiPromptItem>? _aiPrompts;
+        public static List<AiPromptItem> AiPrompts => _aiPrompts ??= LoadAiPrompts();
 
         static MemoStorage()
         {
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             FolderPath = Path.Combine(localAppData, "sumi");
 
-            // Directory.Existsによる事前確認をはさみ、Directory.CreateDirectory呼び出しのオーバーヘッドを削減
-            if (!Directory.Exists(FolderPath))
-            {
-                Directory.CreateDirectory(FolderPath);
-            }
-
-            FilePath = Path.Combine(FolderPath, "memo.txt");
+            Directory.CreateDirectory(FolderPath);
             WindowDatPath = Path.Combine(FolderPath, "window.dat");
             WindowDatTempPath = Path.Combine(FolderPath, "window.tmp");
-
-            NotesFolderPath = Path.Combine(FolderPath, "notes");
-            if (!Directory.Exists(NotesFolderPath))
+            ConnectionString = new SqliteConnectionStringBuilder
             {
-                Directory.CreateDirectory(NotesFolderPath);
-            }
-            NotesDatPath = Path.Combine(FolderPath, "notes.dat");
-            NotesJsonPath = Path.Combine(FolderPath, "notes.json");
+                DataSource = Path.Combine(FolderPath, "notes.db"),
+                ForeignKeys = true
+            }.ToString();
             SettingsPath = Path.Combine(FolderPath, "settings.txt");
             AiPromptsPath = Path.Combine(FolderPath, "ai_prompts.json");
         }

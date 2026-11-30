@@ -7,22 +7,21 @@ using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using sumi.Interop;
 using sumi.Services;
 using Windows.Graphics;
-using WinRT;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
-        public static MainWindow? Instance { get; private set; }
+        public static MainView? Instance { get; private set; }
 
         private readonly SaveScheduler _scheduler;
         private readonly SaveScheduler _taskSaveScheduler;
-        private readonly HashSet<string> _dirtyTaskNoteIds = new();
+        private readonly Dictionary<NoteData, long> _dirtyTasks = new();
+        private long _taskRevision;
 
         private SidebarView _currentSidebarView = SidebarView.Notes;
         private SidebarView _currentRightSidebarView = SidebarView.Notes;
@@ -53,10 +52,10 @@ namespace sumi
             Tags
         }
 
-        private AppWindow _appWindow;
+        internal Window HostWindow { get; private set; } = null!;
+        private AppWindow _appWindow = null!;
         private bool _isRestoring = false;
         private bool _isDirty = false;
-        private bool _isInitialFocusSet = false;
         private bool _isInitializing = true;
         private IntPtr _hWnd;
         private bool _isTrayIconAdded = false;
@@ -64,9 +63,8 @@ namespace sumi
         private bool _isQuitting = false;
         private bool _isShutdownCalled = false;
 
-        private NoteData? _pendingNote = null;
+        private StoredDocument? _startupDocument;
         private long _revision = 0;
-        private long _savedRevision = 0;
         private double _targetVerticalOffset = 0;
 
         private string? _highlightedNoteId = null;
@@ -97,14 +95,11 @@ namespace sumi
 
         private SettingsWindow? _settingsWindow;
 
-        public MainWindow()
+        public MainView()
         {
             Instance = this;
             MemoStorage.TaskChangedAction = OnTaskChanged;
             this.InitializeComponent();
-            ApplyAccessibilityNames();
-            AiTaskGenPreviewListView.ItemsSource = _aiTaskGenPreviewItems;
-
             _highlightTimer = new DispatcherTimer();
             _highlightTimer.Interval = TimeSpan.FromMilliseconds(1500);
             _highlightTimer.Tick += HighlightTimer_Tick;
@@ -133,15 +128,61 @@ namespace sumi
             // 設定保存のデバウンスタイマー (500ms)
             _settingsSaveScheduler = new SaveScheduler(
                 this.DispatcherQueue,
-                () => Task.Run(() =>
-                {
-                    MemoStorage.SaveSettings();
-                    MemoStorage.SaveMetadata();
-                }));
+                () => Task.Run(MemoStorage.SaveSettings));
             _settingsSaveScheduler.Interval = TimeSpan.FromMilliseconds(500);
 
+            // 5. スケジューラ初期化 (DispatcherQueue を渡し、タイマー内のアロケーションをゼロ化)
+            _taskSaveScheduler = new SaveScheduler(this.DispatcherQueue, SaveDirtyTasksAsync);
+            _taskSaveScheduler.Interval = TimeSpan.FromMilliseconds(300);
+
+            _scheduler = new SaveScheduler(this.DispatcherQueue, async () =>
+            {
+                long currentRevision = _revision;
+                string noteId = MemoStorage.CurrentNoteId;
+
+                MemoTextBox.Document.GetText(Microsoft.UI.Text.TextGetOptions.UseLf, out string plainText);
+                MemoTextBox.Document.GetText(Microsoft.UI.Text.TextGetOptions.FormatRtf, out string rtfText);
+
+                if (plainText.EndsWith("\r")) plainText = plainText.Substring(0, plainText.Length - 1);
+                else if (plainText.EndsWith("\n")) plainText = plainText.Substring(0, plainText.Length - 1);
+
+                rtfText = TrimTrailingRtfPar(rtfText);
+
+                bool success = await MemoStorage.SaveNoteTextAtomicAsync(noteId, plainText, rtfText);
+                if (success)
+                {
+                    if (noteId == MemoStorage.CurrentNoteId && currentRevision == _revision)
+                    {
+                        _isDirty = false;
+                        if (SaveStatusTextBlock != null)
+                        {
+                            SaveStatusTextBlock.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                }
+                else if (noteId == MemoStorage.CurrentNoteId)
+                {
+                    _isDirty = true;
+                    ShowSaveFailure("メモを保存できませんでした。ディスク容量やアクセス権を確認してください。");
+                }
+            });
+
+            // 8. テキストボックスのロード／アンロードイベント (スクロールバー取得／解除用)
+            MemoTextBox.Loaded += MemoTextBox_Loaded;
+            MemoTextBox.Unloaded += MemoTextBox_Unloaded;
+
+            // 9. グローバルショートカットキーの登録
+            this.Content.AddHandler(UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler(Global_KeyDown), true);
+
+            // 10. ウィンドウサイズ変更イベントの登録（Flyoutの高さ調整用）
+            RootGrid.SizeChanged += RootGrid_SizeChanged;
+        }
+
+        internal void AttachWindow(Window window)
+        {
+            HostWindow = window;
             // 1. ウィンドウハンドルと AppWindow の解決
-            _hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            _hWnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
             var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(_hWnd);
             _appWindow = AppWindow.GetFromWindowId(windowId);
 
@@ -162,156 +203,25 @@ namespace sumi
             }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[DwmSetWindowAttribute Error] {ex.Message}"); }
 
-            // 1.5 アクティブ化（表示）の前に常に最前面を設定して、Z-orderの再計算ちらつきを防止
-            try
-            {
-                var presenter = _appWindow.Presenter.As<OverlappedPresenter>();
-                if (presenter != null)
-                {
-                    presenter.IsAlwaysOnTop = MemoStorage.IsAlwaysOnTop;
-                }
-            }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[AlwaysOnTop Setup Error] {ex.Message}"); }
-
             // 2. タイトルバーをクライアント領域に拡張し、ドラッグ領域を設定
-            ExtendsContentIntoTitleBar = true;
-            SetTitleBar(TitleDragRegion);
+            window.ExtendsContentIntoTitleBar = true;
+            window.SetTitleBar(TitleDragRegion);
 
-            // 3. ウィンドウ配置の復元（マルチモニター・作業領域クランプ付き）
-            RestoreWindowPlacement();
-
-            // 4. 設定の読込（LastNoteId を InitializeNotes より先にロードする必要があるため先行実行）
-            MemoStorage.LoadSettings();
-
-            // 5. メモ一覧の初期化と読込（LastNoteId を参照してカレントメモを決定）
-            MemoStorage.InitializeNotes();
-
-            // 初期設定の適用
-            ApplySettings();
-
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
-
-            // TTFP最適化: テキストを直接 RichEditBox に設定するとレイアウト計算がブロックされるため、
-            // MemoTextBox.Loaded（初回描画完了の直後）で適用するよう保留しておく。
-            _pendingNote = currentNote;
-
-            // タイトルと文字数は軽量なので先行設定してもコストは無視できる
-            if (currentNote != null)
-            {
-                TitleTextBlock.Text = currentNote.Title;
-                UpdateCharCount(currentNote.CharCount);
-                UpdateHeaderTags();
-            }
-
-            // 5. スケジューラ初期化 (DispatcherQueue を渡し、タイマー内のアロケーションをゼロ化)
-            _taskSaveScheduler = new SaveScheduler(this.DispatcherQueue, SaveDirtyTasksAsync);
-            _taskSaveScheduler.Interval = TimeSpan.FromMilliseconds(300);
-
-            _scheduler = new SaveScheduler(this.DispatcherQueue, async () =>
-            {
-                long currentRevision = _revision;
-                string noteId = MemoStorage.CurrentNoteId;
-
-                MemoTextBox.Document.GetText(Microsoft.UI.Text.TextGetOptions.UseLf, out string plainText);
-                MemoTextBox.Document.GetText(Microsoft.UI.Text.TextGetOptions.FormatRtf, out string rtfText);
-
-                if (plainText.EndsWith("\r")) plainText = plainText.Substring(0, plainText.Length - 1);
-                else if (plainText.EndsWith("\n")) plainText = plainText.Substring(0, plainText.Length - 1);
-
-                rtfText = TrimTrailingRtfPar(rtfText);
-
-                bool success = await Task.Run(async () =>
-                {
-                    bool saved = await MemoStorage.SaveNoteTextAtomicAsync(noteId, plainText, rtfText);
-                    if (saved)
-                    {
-                        MemoStorage.SaveMetadata();
-                    }
-                    return saved;
-                });
-                if (success)
-                {
-                    _savedRevision = currentRevision;
-                    if (noteId == MemoStorage.CurrentNoteId && _savedRevision == _revision)
-                    {
-                        _isDirty = false;
-                        if (SaveStatusTextBlock != null)
-                        {
-                            SaveStatusTextBlock.Visibility = Visibility.Collapsed;
-                        }
-                    }
-                }
-                else
-                {
-                    _isDirty = true;
-                    ShowSaveFailure("メモを保存できませんでした。ディスク容量やアクセス権を確認してください。");
-                }
-            });
-
-            // 6. ライフサイクルイベント監視
-            this.Activated += MainWindow_Activated;
+            window.Activated += MainWindow_Activated;
             _appWindow.Closing += AppWindow_Closing;
             _appWindow.Changed += AppWindow_Changed;
-
-            // 8. テキストボックスのロード／アンロードイベント (スクロールバー取得／解除用)
-            MemoTextBox.Loaded += MemoTextBox_Loaded;
-            MemoTextBox.Unloaded += MemoTextBox_Unloaded;
-
-            // 9. グローバルショートカットキーの登録
-            this.Content.AddHandler(UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler(Global_KeyDown), true);
-
-            // 10. ウィンドウサイズ変更イベントの登録（Flyoutの高さ調整用）
-            RootGrid.SizeChanged += RootGrid_SizeChanged;
-
-            // TTFP最適化: トレイアイコン・ホットキーの登録は描画クリティカルパス外で実行。
-            // Low 優先度でキューイングし、最初のフレームを描画した後に処理させる。
-            this.DispatcherQueue.TryEnqueue(
-                DispatcherQueuePriority.Low,
-                () => InitializeTrayAndHotKeys());
-
-            _isInitializing = false;
-
-            // Load note bodies off the UI thread so the first full-text search does not
-            // perform all disk I/O during a keystroke.
-            _ = Task.Run(PreloadNoteContentForSearch);
         }
 
-        private void ApplyAccessibilityNames()
+        internal void RestoreSession(StoredDocument document)
         {
-            AutomationProperties.SetName(PlayButton, "設定");
-            AutomationProperties.SetName(ToggleSidebarsButton, "左右のサイドバーを切り替え");
-            AutomationProperties.SetName(HamburgerButton, "左ナビゲーションを開閉");
-            AutomationProperties.SetName(RightHamburgerButton, "右ナビゲーションを開閉");
-            AutomationProperties.SetName(NotesButton, "メモ一覧を開く");
-            AutomationProperties.SetName(NewButton, "新しいメモ");
-            AutomationProperties.SetName(DeleteCurrentNoteButton, "現在のメモを削除");
-            AutomationProperties.SetName(RemoveEmptyLinesHeaderButton, "空行を削除");
-            AutomationProperties.SetName(RemoveWhitespaceAndNewlinesHeaderButton, "スペースと改行を削除");
-            AutomationProperties.SetName(AiRewriteButton, "AIでリライト");
-            AutomationProperties.SetName(AiRunButton, "AIで実行");
-            AutomationProperties.SetName(AiTaskGenButton, "AIでタスクを生成");
-            AutomationProperties.SetName(ManageTagsButton, "タグを管理");
-            AutomationProperties.SetName(NotesMenuButton, "メモ一覧");
-            AutomationProperties.SetName(TasksMenuButton, "現在のタスク");
-            AutomationProperties.SetName(AllTasksMenuButton, "すべてのタスク");
-            AutomationProperties.SetName(JustDoItMenuButton, "すぐやる");
-            AutomationProperties.SetName(TagsMenuButton, "タグ");
-            AutomationProperties.SetName(RightNotesMenuButton, "右側のメモ一覧");
-            AutomationProperties.SetName(RightTasksMenuButton, "右側の現在のタスク");
-            AutomationProperties.SetName(RightAllTasksMenuButton, "右側のすべてのタスク");
-            AutomationProperties.SetName(RightJustDoItMenuButton, "右側のすぐやる");
-            AutomationProperties.SetName(RightTagsMenuButton, "右側のタグ");
-            AutomationProperties.SetName(AiRewriteDialogOverlay, "AIリライト");
-            AutomationProperties.SetName(AiRunDialogOverlay, "AI実行");
-            AutomationProperties.SetName(AiTaskGenDialogOverlay, "AIタスク生成");
-            AutomationProperties.SetName(ClearCompletedTasksButton, "完了済みタスクを削除");
-            AutomationProperties.SetName(RightClearCompletedTasksButton, "右側の完了済みタスクを削除");
-            AutomationProperties.SetName(WordWrapButton, "右端折り返し切り替え");
-            AutomationProperties.SetName(MatchCaseToggleBtn, "大文字と小文字を区別");
+            RestoreWindowPlacement();
+            _startupDocument = document;
+            ApplySettings();
+            if (MemoTextBox.IsLoaded) RestoreStartupEditor();
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (!_disposedValue) InitializeTrayAndHotKeys();
+            });
         }
 
         public void ApplySettings()
@@ -361,6 +271,7 @@ namespace sumi
                 presenter.IsAlwaysOnTop = MemoStorage.IsAlwaysOnTop;
             }
 
+            if (!_isInitializing) return;
             _activeLeftTagFilter = MemoStorage.LastSelectedTag;
             _activeRightTagFilter = MemoStorage.LastSelectedRightTag;
 
@@ -388,64 +299,8 @@ namespace sumi
                 _currentRightSidebarView = SidebarView.JustDoIt;
             }
 
-            // タイトル、インジケーター、コンテナの表示状態を更新 (左)
-            if (PaneTitleTextBlock != null)
-            {
-                PaneTitleTextBlock.Text = _currentSidebarView switch
-                {
-                    SidebarView.Notes => "Notes",
-                    SidebarView.Tasks => "Tasks",
-                    SidebarView.AllTasks => "All Tasks",
-                    SidebarView.JustDoIt => "Just Do It",
-                    SidebarView.Tags => "Tags",
-                    _ => ""
-                };
-            }
-
-            if (NotesActiveIndicator != null) NotesActiveIndicator.Visibility = _currentSidebarView == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (TasksActiveIndicator != null) TasksActiveIndicator.Visibility = _currentSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (AllTasksActiveIndicator != null) AllTasksActiveIndicator.Visibility = _currentSidebarView == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (JustDoItActiveIndicator != null) JustDoItActiveIndicator.Visibility = _currentSidebarView == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (TagsActiveIndicator != null) TagsActiveIndicator.Visibility = _currentSidebarView == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-
-            if (NotesViewContainer != null) NotesViewContainer.Visibility = _currentSidebarView == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (TasksViewContainer != null) TasksViewContainer.Visibility = _currentSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (AllTasksViewContainer != null) AllTasksViewContainer.Visibility = _currentSidebarView == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (JustDoItViewContainer != null) JustDoItViewContainer.Visibility = _currentSidebarView == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (TagsViewContainer != null) TagsViewContainer.Visibility = _currentSidebarView == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-            if (DeleteModeButton != null) DeleteModeButton.Visibility = _currentSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (ClearCompletedTasksButton != null) ClearCompletedTasksButton.Visibility = _currentSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-
-            // タイトル、インジケーター、コンテナの表示状態を更新 (右)
-            if (RightPaneTitleTextBlock != null)
-            {
-                RightPaneTitleTextBlock.Text = _currentRightSidebarView switch
-                {
-                    SidebarView.Notes => "Notes",
-                    SidebarView.Tasks => "Tasks",
-                    SidebarView.AllTasks => "All Tasks",
-                    SidebarView.JustDoIt => "Just Do It",
-                    SidebarView.Tags => "Tags",
-                    _ => ""
-                };
-            }
-
-            if (RightNotesActiveIndicator != null) RightNotesActiveIndicator.Visibility = _currentRightSidebarView == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTasksActiveIndicator != null) RightTasksActiveIndicator.Visibility = _currentRightSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightAllTasksActiveIndicator != null) RightAllTasksActiveIndicator.Visibility = _currentRightSidebarView == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightJustDoItActiveIndicator != null) RightJustDoItActiveIndicator.Visibility = _currentRightSidebarView == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTagsActiveIndicator != null) RightTagsActiveIndicator.Visibility = _currentRightSidebarView == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-
-            if (RightNotesViewContainer != null) RightNotesViewContainer.Visibility = _currentRightSidebarView == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTasksViewContainer != null) RightTasksViewContainer.Visibility = _currentRightSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightAllTasksViewContainer != null) RightAllTasksViewContainer.Visibility = _currentRightSidebarView == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightJustDoItTasksViewContainer != null) RightJustDoItTasksViewContainer.Visibility = _currentRightSidebarView == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTagsViewContainer != null) RightTagsViewContainer.Visibility = _currentRightSidebarView == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-            if (RightDeleteModeButton != null) RightDeleteModeButton.Visibility = _currentRightSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightClearCompletedTasksButton != null) RightClearCompletedTasksButton.Visibility = _currentRightSidebarView == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-
-            SetSidebarActiveTagFilterUI();
-            SetRightSidebarActiveTagFilterUI();
+            UpdateSidebarControls(_currentSidebarView, right: false, showContent: false);
+            UpdateSidebarControls(_currentRightSidebarView, right: true, showContent: false);
 
             if (SidebarSplitView != null)
             {
@@ -454,10 +309,6 @@ namespace sumi
                 
                 // 開閉状態の復元
                 SidebarSplitView.IsPaneOpen = MemoStorage.IsSidebarOpen;
-                if (MemoStorage.IsSidebarOpen)
-                {
-                    PopulateSidebarView(_currentSidebarView);
-                }
             }
             if (PinSidebarButton != null)
             {
@@ -473,10 +324,6 @@ namespace sumi
                 RightSidebarSplitView.DisplayMode = MemoStorage.IsRightSidebarPinned ? SplitViewDisplayMode.CompactInline : SplitViewDisplayMode.CompactOverlay;
                 RightSidebarSplitView.OpenPaneLength = MemoStorage.RightSidebarWidth;
                 RightSidebarSplitView.IsPaneOpen = MemoStorage.IsRightSidebarOpen;
-                if (MemoStorage.IsRightSidebarOpen)
-                {
-                    PopulateRightSidebarView(_currentRightSidebarView);
-                }
             }
             if (PinRightSidebarButton != null)
             {
@@ -532,16 +379,7 @@ namespace sumi
             }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Restore Transitions Error] {ex.Message}"); }
 
-            if (!_isInitialFocusSet)
-            {
-                _isInitialFocusSet = true;
-                if (MemoTextBox != null)
-                {
-                    MemoTextBox.Focus(FocusState.Programmatic);
-                    int pos = GetCaretEndPosition();
-                    MemoTextBox.Document.Selection.SetRange(pos, pos);
-                }
-            }
+            HostWindow.Activated -= MainWindow_Activated;
         }
 
         private void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -820,46 +658,11 @@ namespace sumi
             _taskSaveScheduler?.Cancel();
 
             // 未保存タスクデータを終了直前に同期的に永続化
-            lock (_dirtyTaskNoteIds)
+            foreach (var note in _dirtyTasks.Keys)
             {
-                if (_dirtyTaskNoteIds.Count > 0)
-                {
-                    foreach (var noteId in _dirtyTaskNoteIds)
-                    {
-                        NoteData? note = null;
-                        lock (MemoStorage.Notes)
-                        {
-                            note = MemoStorage.Notes.Find(n => n.Id == noteId);
-                        }
-                        if (note != null)
-                        {
-                            List<TaskItem> tasksToSave = new List<TaskItem>();
-                            lock (note.Tasks)
-                            {
-                                foreach (var t in note.Tasks)
-                                {
-                                    tasksToSave.Add(new TaskItem
-                                    {
-                                        Id = t.Id,
-                                        Title = t.Title,
-                                        IsCompleted = t.IsCompleted,
-                                        IsJustDoIt = t.IsJustDoIt,
-                                        CreatedAt = t.CreatedAt
-                                    });
-                                }
-                            }
-                            if (!MemoStorage.SaveTasksSync(noteId, tasksToSave))
-                            {
-                                allSaved = false;
-                            }
-                        }
-                    }
-                    if (allSaved)
-                    {
-                        _dirtyTaskNoteIds.Clear();
-                    }
-                }
+                if (!MemoStorage.SaveTasksSync(note.Id, SnapshotTasks(note))) allSaved = false;
             }
+            if (allSaved) _dirtyTasks.Clear();
 
             // 1. 未保存データを終了直前に同期的に安全にディスク永続化
             if (_isDirty)
@@ -906,12 +709,7 @@ namespace sumi
                 return false;
             }
 
-            if (!string.IsNullOrEmpty(MemoStorage.CurrentNoteId))
-            {
-                MemoStorage.SetCurrentNote(MemoStorage.CurrentNoteId, updateLastOpened: true, persistMetadata: false);
-            }
-
-            if (!MemoStorage.SaveMetadata() || !MemoStorage.SaveSettings())
+            if (!MemoStorage.SaveLastOpened() || !MemoStorage.SaveSettings())
             {
                 ShowSaveFailure("設定またはメモ一覧の保存に失敗したため終了できません。編集内容を保持しています。");
                 _isQuitting = false;
@@ -919,9 +717,6 @@ namespace sumi
             }
 
             _isShutdownCalled = true;
-
-            // 保留中の設定変更を即座に書き込み
-            MemoStorage.SaveSettings();
 
             // 2. 終了座標をアトミックに保存
             SaveCurrentWindowPlacement();
@@ -1018,6 +813,7 @@ namespace sumi
                         _windowPlacementTimer.Tick -= WindowPlacementTimer_Tick;
                     }
 
+                    foreach (var search in _noteSearches.Values) search.Cancel();
                     _noteSearchTimer.Stop();
                     _noteSearchTimer.Tick -= NoteSearchTimer_Tick;
                     _sidebarNoteSearchTimer.Stop();

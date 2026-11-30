@@ -16,9 +16,6 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        // 日本語を含むRTFの文字エンコーディング（CP932/Shift-JIS）をサポートするためプロバイダを登録
-        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-
         try
         {
             bool createdNew;
@@ -37,12 +34,13 @@ public static class Program
 
             try
             {
+                var session = Task.Run(MemoStorage.OpenLastNote);
                 WinRT.ComWrappersSupport.InitializeComWrappers();
                 Application.Start((p) =>
                 {
                     var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
                     SynchronizationContext.SetSynchronizationContext(context);
-                    new App();
+                    new App(session);
                 });
             }
             finally

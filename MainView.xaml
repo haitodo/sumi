@@ -1,14 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window
-    x:Class="sumi.MainWindow"
+<UserControl
+    x:Class="sumi.MainView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:sumi"
-    Title="sumi">
-
-    <Window.SystemBackdrop>
-        <DesktopAcrylicBackdrop />
-    </Window.SystemBackdrop>
+    xmlns:local="using:sumi">
 
     <!-- 微細なデスクトップ壁紙透過を活かすため半透明の深炭色背景を設定 -->
     <Grid x:Name="RootGrid" Background="{StaticResource WorkspaceBackgroundBrush}">
@@ -226,7 +221,7 @@
                         </Grid.RowDefinitions>
 
                         <Button x:Name="HamburgerButton"
-                                AutomationProperties.Name="ナビゲーションを開閉"
+                                AutomationProperties.Name="左ナビゲーションを開閉"
                                 Grid.Row="0"
                                 Content="&#xE700;"
                                 Style="{StaticResource IconButtonStyle}"
@@ -345,7 +340,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="PaneTitleTextBlock" Grid.Column="0" Text="Notes" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" VerticalAlignment="Center" />
-                            <Button x:Name="ClearCompletedTasksButton" Grid.Column="1"
+                            <Button x:Name="ClearCompletedTasksButton" AutomationProperties.Name="完了済みタスクを削除" Grid.Column="1"
                                     Content="&#xE75C;"
                                     Style="{StaticResource IconButtonStyle}"
                                     Width="32" Height="32"
@@ -409,7 +404,7 @@
 
 
                         <!-- メモ一覧ビュー -->
-                        <Grid x:Name="NotesViewContainer" Grid.Row="1" Visibility="Visible" RowSpacing="8">
+                        <Grid x:Name="NotesViewContainer" x:Load="False" Grid.Row="1" Visibility="Visible" RowSpacing="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -457,44 +452,32 @@
                                     <!-- Recent セクション -->
                                     <StackPanel x:Name="SidebarRecentSection" Spacing="4">
                                         <TextBlock Text="Recent" Style="{StaticResource SectionLabelStyle}" />
-                                        <ItemsControl x:Name="SidebarRecentListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <StackPanel Spacing="2" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                        </ItemsControl>
+                                        <ItemsRepeater x:Name="SidebarRecentListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                            <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                        </ItemsRepeater>
                                     </StackPanel>
 
                                     <!-- Pinned セクション -->
                                     <StackPanel x:Name="SidebarPinnedSection" Spacing="4">
                                         <TextBlock Text="Pinned" Style="{StaticResource SectionLabelStyle}" />
-                                        <ItemsControl x:Name="SidebarPinnedListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <StackPanel Spacing="2" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                        </ItemsControl>
+                                        <ItemsRepeater x:Name="SidebarPinnedListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                            <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                        </ItemsRepeater>
                                     </StackPanel>
                                     
                                     <!-- Notes セクション -->
                                     <StackPanel x:Name="SidebarNotesSection" Spacing="4">
                                         <TextBlock Text="Notes" Style="{StaticResource SectionLabelStyle}" />
-                                        <ItemsControl x:Name="SidebarNotesListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <StackPanel Spacing="2" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                        </ItemsControl>
+                                        <ItemsRepeater x:Name="SidebarNotesListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                            <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                        </ItemsRepeater>
                                     </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>
 
                         <!-- 現在のタスクビュー -->
-                        <Grid x:Name="TasksViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                        <Grid x:Name="TasksViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
@@ -565,8 +548,8 @@
                                                         Unloaded="JustDoItTaskButton_Unloaded"
                                                         ToolTipService.ToolTip="すぐやるに追加/解除">
                                                     <Path Data="M 9,0 L 2,10 L 7,10 L 5,18 L 13,8 L 8,8 Z"
-                                                          Fill="{x:Bind local:MainWindow.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
-                                                          Stroke="{x:Bind local:MainWindow.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
+                                                          Fill="{x:Bind local:MainView.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
+                                                          Stroke="{x:Bind local:MainView.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
                                                           StrokeThickness="1.2"
                                                           Width="11" Height="11" Stretch="Uniform"
                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -609,7 +592,7 @@
                         </Grid>
 
                         <!-- すべてのタスクビュー (横断ビュー) -->
-                        <Grid x:Name="AllTasksViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                        <Grid x:Name="AllTasksViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
@@ -664,8 +647,8 @@
                                                                         Unloaded="AllJustDoItButton_Unloaded"
                                                                         ToolTipService.ToolTip="すぐやるに追加/解除">
                                                                     <Path Data="M 9,0 L 2,10 L 7,10 L 5,18 L 13,8 L 8,8 Z"
-                                                                          Fill="{x:Bind local:MainWindow.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
-                                                                          Stroke="{x:Bind local:MainWindow.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
+                                                                          Fill="{x:Bind local:MainView.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
+                                                                          Stroke="{x:Bind local:MainView.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
                                                                           StrokeThickness="1.2"
                                                                           Width="11" Height="11" Stretch="Uniform"
                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -682,7 +665,7 @@
                         </Grid>
 
                         <!-- すぐやるビュー (Just Do It - 左) -->
-                        <Grid x:Name="JustDoItViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                        <Grid x:Name="JustDoItViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
@@ -737,8 +720,8 @@
                                                                         Unloaded="JustDoItToggleBtn_Unloaded"
                                                                         ToolTipService.ToolTip="すぐやるから解除">
                                                                     <Path Data="M 9,0 L 2,10 L 7,10 L 5,18 L 13,8 L 8,8 Z"
-                                                                          Fill="{x:Bind local:MainWindow.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
-                                                                          Stroke="{x:Bind local:MainWindow.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
+                                                                          Fill="{x:Bind local:MainView.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
+                                                                          Stroke="{x:Bind local:MainView.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
                                                                           StrokeThickness="1.2"
                                                                           Width="11" Height="11" Stretch="Uniform"
                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -755,7 +738,7 @@
                         </Grid>
 
                         <!-- タグビュー (Tags - 左) -->
-                        <Grid x:Name="TagsViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                        <Grid x:Name="TagsViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
@@ -837,7 +820,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="RightPaneTitleTextBlock" Grid.Column="0" Text="Just Do It" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" VerticalAlignment="Center" />
-                                    <Button x:Name="RightClearCompletedTasksButton" Grid.Column="1"
+                                    <Button x:Name="RightClearCompletedTasksButton" AutomationProperties.Name="右側の完了済みタスクを削除" Grid.Column="1"
                                             Content="&#xE75C;"
                                             Style="{StaticResource IconButtonStyle}"
                                             Width="32" Height="32"
@@ -886,7 +869,7 @@
                                 </Grid>
 
                                 <!-- メモ一覧ビュー (右) -->
-                                <Grid x:Name="RightNotesViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                                <Grid x:Name="RightNotesViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -934,44 +917,32 @@
                                             <!-- Recent セクション -->
                                             <StackPanel x:Name="RightSidebarRecentSection" Spacing="4">
                                                 <TextBlock Text="Recent" Style="{StaticResource SectionLabelStyle}" />
-                                                <ItemsControl x:Name="RightSidebarRecentListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate>
-                                                            <StackPanel Spacing="2" />
-                                                        </ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                </ItemsControl>
+                                                <ItemsRepeater x:Name="RightSidebarRecentListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                                    <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                                </ItemsRepeater>
                                             </StackPanel>
 
                                             <!-- Pinned セクション -->
                                             <StackPanel x:Name="RightSidebarPinnedSection" Spacing="4">
                                                 <TextBlock Text="Pinned" Style="{StaticResource SectionLabelStyle}" />
-                                                <ItemsControl x:Name="RightSidebarPinnedListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate>
-                                                            <StackPanel Spacing="2" />
-                                                        </ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                </ItemsControl>
+                                                <ItemsRepeater x:Name="RightSidebarPinnedListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                                    <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                                </ItemsRepeater>
                                             </StackPanel>
                                             
                                             <!-- Notes セクション -->
                                             <StackPanel x:Name="RightSidebarNotesSection" Spacing="4">
                                                 <TextBlock Text="Notes" Style="{StaticResource SectionLabelStyle}" />
-                                                <ItemsControl x:Name="RightSidebarNotesListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate>
-                                                            <StackPanel Spacing="2" />
-                                                        </ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                </ItemsControl>
+                                                <ItemsRepeater x:Name="RightSidebarNotesListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                                    <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                                </ItemsRepeater>
                                             </StackPanel>
                                         </StackPanel>
                                     </ScrollViewer>
                                 </Grid>
 
                                 <!-- 現在のタスクビュー (右) -->
-                                <Grid x:Name="RightTasksViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                                <Grid x:Name="RightTasksViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="*" />
                                         <RowDefinition Height="Auto" />
@@ -1041,8 +1012,8 @@
                                                                 Unloaded="JustDoItTaskButton_Unloaded"
                                                                 ToolTipService.ToolTip="すぐやるに追加/解除">
                                                             <Path Data="M 9,0 L 2,10 L 7,10 L 5,18 L 13,8 L 8,8 Z"
-                                                                  Fill="{x:Bind local:MainWindow.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
-                                                                  Stroke="{x:Bind local:MainWindow.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
+                                                                  Fill="{x:Bind local:MainView.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
+                                                                  Stroke="{x:Bind local:MainView.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
                                                                   StrokeThickness="1.2"
                                                                   Width="11" Height="11" Stretch="Uniform"
                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -1085,7 +1056,7 @@
                                 </Grid>
 
                                 <!-- すべてのタスクビュー (右) -->
-                                <Grid x:Name="RightAllTasksViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                                <Grid x:Name="RightAllTasksViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
@@ -1139,8 +1110,8 @@
                                                                                 Unloaded="AllJustDoItButton_Unloaded"
                                                                                 ToolTipService.ToolTip="すぐやるに追加/解除">
                                                                             <Path Data="M 9,0 L 2,10 L 7,10 L 5,18 L 13,8 L 8,8 Z"
-                                                                                  Fill="{x:Bind local:MainWindow.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
-                                                                                  Stroke="{x:Bind local:MainWindow.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
+                                                                                  Fill="{x:Bind local:MainView.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
+                                                                                  Stroke="{x:Bind local:MainView.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
                                                                                   StrokeThickness="1.2"
                                                                                   Width="11" Height="11" Stretch="Uniform"
                                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -1156,7 +1127,7 @@
                                     </ScrollViewer>
                                 </Grid>
 
-                                <Grid x:Name="RightJustDoItTasksViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                                <Grid x:Name="RightJustDoItTasksViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
@@ -1211,8 +1182,8 @@
                                                                                 Unloaded="JustDoItToggleBtn_Unloaded"
                                                                                 ToolTipService.ToolTip="すぐやるから解除">
                                                                             <Path Data="M 9,0 L 2,10 L 7,10 L 5,18 L 13,8 L 8,8 Z"
-                                                                                  Fill="{x:Bind local:MainWindow.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
-                                                                                  Stroke="{x:Bind local:MainWindow.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
+                                                                                  Fill="{x:Bind local:MainView.GetJustDoItFillBrush(IsJustDoIt), Mode=OneWay}"
+                                                                                  Stroke="{x:Bind local:MainView.GetJustDoItStrokeBrush(IsJustDoIt), Mode=OneWay}"
                                                                                   StrokeThickness="1.2"
                                                                                   Width="11" Height="11" Stretch="Uniform"
                                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -1229,7 +1200,7 @@
                                 </Grid>
 
                                 <!-- タグビュー (右) -->
-                                <Grid x:Name="RightTagsViewContainer" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
+                                <Grid x:Name="RightTagsViewContainer" x:Load="False" Grid.Row="1" Visibility="Collapsed" RowSpacing="8">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
@@ -1266,7 +1237,7 @@
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
-                                <Button x:Name="RightHamburgerButton"
+                                <Button x:Name="RightHamburgerButton" AutomationProperties.Name="右ナビゲーションを開閉"
                                         Grid.Row="0"
                                         Content="&#xE700;"
                                         Style="{StaticResource IconButtonStyle}"
@@ -1283,7 +1254,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="3" />
                                         </Grid.ColumnDefinitions>
-                                        <Button x:Name="RightNotesMenuButton"
+                                        <Button x:Name="RightNotesMenuButton" AutomationProperties.Name="右側のメモ一覧"
                                                 Grid.Column="0"
                                                 Content="&#xEE40;"
                                                 Style="{StaticResource IconButtonStyle}"
@@ -1300,7 +1271,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="3" />
                                         </Grid.ColumnDefinitions>
-                                        <Button x:Name="RightTasksMenuButton"
+                                        <Button x:Name="RightTasksMenuButton" AutomationProperties.Name="右側の現在のタスク"
                                                 Grid.Column="0"
                                                 Content="&#xE73E;"
                                                 Style="{StaticResource IconButtonStyle}"
@@ -1317,7 +1288,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="3" />
                                         </Grid.ColumnDefinitions>
-                                        <Button x:Name="RightAllTasksMenuButton"
+                                        <Button x:Name="RightAllTasksMenuButton" AutomationProperties.Name="右側のすべてのタスク"
                                                 Grid.Column="0"
                                                 Content="&#xE9D5;"
                                                 Style="{StaticResource IconButtonStyle}"
@@ -1334,7 +1305,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="3" />
                                         </Grid.ColumnDefinitions>
-                                        <Button x:Name="RightJustDoItMenuButton"
+                                        <Button x:Name="RightJustDoItMenuButton" AutomationProperties.Name="右側のすぐやる"
                                                 Grid.Column="0"
                                                 Content="&#xE945;"
                                                 Style="{StaticResource IconButtonStyle}"
@@ -1351,7 +1322,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="3" />
                                         </Grid.ColumnDefinitions>
-                                        <Button x:Name="RightTagsMenuButton"
+                                        <Button x:Name="RightTagsMenuButton" AutomationProperties.Name="右側のタグ"
                                                 Grid.Column="0"
                                                 Content="&#xE8EC;"
                                                 Style="{StaticResource IconButtonStyle}"
@@ -1383,7 +1354,7 @@
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0" Spacing="4">
                             <!-- メモ一覧ボタン -->
-                            <Button x:Name="NotesButton" Content="&#xEE40;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="メモ一覧">
+                            <Button x:Name="NotesButton" AutomationProperties.Name="メモ一覧を開く" Content="&#xEE40;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="メモ一覧">
                                 <Button.Flyout>
                                     <Flyout x:Name="NotesFlyout" Placement="BottomEdgeAlignedLeft" Opened="NotesFlyout_Opened" Closed="NotesFlyout_Closed">
                                         <Flyout.FlyoutPresenterStyle>
@@ -1437,37 +1408,25 @@
                                                     <!-- Recent セクション -->
                                                     <StackPanel x:Name="RecentSection" Spacing="4">
                                                         <TextBlock Text="Recent" Style="{StaticResource SectionLabelStyle}" />
-                                                        <ItemsControl x:Name="RecentListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                                            <ItemsControl.ItemsPanel>
-                                                                <ItemsPanelTemplate>
-                                                                    <StackPanel Spacing="2" />
-                                                                </ItemsPanelTemplate>
-                                                            </ItemsControl.ItemsPanel>
-                                                        </ItemsControl>
+                                                        <ItemsRepeater x:Name="RecentListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                                            <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                                        </ItemsRepeater>
                                                     </StackPanel>
 
                                                     <!-- Pinned セクション -->
                                                     <StackPanel x:Name="PinnedSection" Spacing="4">
                                                         <TextBlock Text="Pinned" Style="{StaticResource SectionLabelStyle}" />
-                                                        <ItemsControl x:Name="PinnedListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                                            <ItemsControl.ItemsPanel>
-                                                                <ItemsPanelTemplate>
-                                                                    <StackPanel Spacing="2" />
-                                                                </ItemsPanelTemplate>
-                                                            </ItemsControl.ItemsPanel>
-                                                        </ItemsControl>
+                                                        <ItemsRepeater x:Name="PinnedListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                                            <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                                        </ItemsRepeater>
                                                     </StackPanel>
                                                     
                                                     <!-- Notes セクション -->
                                                     <StackPanel x:Name="NotesSection" Spacing="4">
                                                         <TextBlock Text="Notes" Style="{StaticResource SectionLabelStyle}" />
-                                                        <ItemsControl x:Name="NotesListView" ItemTemplate="{StaticResource NoteItemTemplate}">
-                                                            <ItemsControl.ItemsPanel>
-                                                                <ItemsPanelTemplate>
-                                                                    <StackPanel Spacing="2" />
-                                                                </ItemsPanelTemplate>
-                                                            </ItemsControl.ItemsPanel>
-                                                        </ItemsControl>
+                                                        <ItemsRepeater x:Name="NotesListView" ItemTemplate="{StaticResource NoteItemTemplate}">
+                                                            <ItemsRepeater.Layout><StackLayout Spacing="2" /></ItemsRepeater.Layout>
+                                                        </ItemsRepeater>
                                                     </StackPanel>
                                                 </StackPanel>
                                             </ScrollViewer>
@@ -1477,10 +1436,10 @@
                             </Button>
 
                             <!-- 新規追加ボタン -->
-                            <Button x:Name="NewButton" Content="&#xE710;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="新規作成" Click="NewButton_Click" />
+                            <Button x:Name="NewButton" AutomationProperties.Name="新しいメモ" Content="&#xE710;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="新規作成" Click="NewButton_Click" />
 
                             <!-- メモ削除ボタン（ゴミ箱アイコン） -->
-                            <Button x:Name="DeleteCurrentNoteButton"
+                            <Button x:Name="DeleteCurrentNoteButton" AutomationProperties.Name="現在のメモを削除"
                                     Content="&#xE74D;"
                                     Style="{StaticResource IconButtonStyle}"
                                     Foreground="#cccccc"
@@ -1518,22 +1477,22 @@
 
                             <!-- 空行削除・スペース改行統合用セパレータとボタン -->
                             <Border Width="1" Height="16" Background="#333333" Margin="4,0" />
-                            <Button x:Name="RemoveEmptyLinesHeaderButton" Content="&#xED60;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="空行を削除" Click="RemoveEmptyLines_Click" />
-                            <Button x:Name="RemoveWhitespaceAndNewlinesHeaderButton" Content="&#xE16F;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="スペース・改行を削除して統合" Click="RemoveWhitespaceAndNewlines_Click" />
+                            <Button x:Name="RemoveEmptyLinesHeaderButton" AutomationProperties.Name="空行を削除" Content="&#xED60;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="空行を削除" Click="RemoveEmptyLines_Click" />
+                            <Button x:Name="RemoveWhitespaceAndNewlinesHeaderButton" AutomationProperties.Name="スペースと改行を削除" Content="&#xE16F;" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="スペース・改行を削除して統合" Click="RemoveWhitespaceAndNewlines_Click" />
 
                             <!-- AIリライト用セパレータとボタン -->
                             <Border Width="1" Height="16" Background="#333333" Margin="4,0" />
-                            <Button x:Name="AiRewriteButton" Content="&#xE9D9;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="AIでリライト">
+                            <Button x:Name="AiRewriteButton" AutomationProperties.Name="AIでリライト" Content="&#xE9D9;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="AIでリライト">
                                 <Button.Flyout>
                                     <MenuFlyout x:Name="AiRewriteMenuFlyout" Opened="AiRewriteMenuFlyout_Opened" />
                                 </Button.Flyout>
                             </Button>
-                            <Button x:Name="AiRunButton" Content="&#xE768;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="AIで実行" Click="AiRunButton_Click" />
-                            <Button x:Name="AiTaskGenButton" Content="&#xE73E;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="AIでタスクを生成" Click="AiTaskGenButton_Click" />
+                            <Button x:Name="AiRunButton" AutomationProperties.Name="AIで実行" Content="&#xE768;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="AIで実行" Click="AiRunButton_Click" />
+                            <Button x:Name="AiTaskGenButton" AutomationProperties.Name="AIでタスクを生成" Content="&#xE73E;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="AIでタスクを生成" Click="AiTaskGenButton_Click" />
 
                             <!-- タグ管理用セパレータとボタン -->
                             <Border Width="1" Height="16" Background="#333333" Margin="4,0" />
-                            <Button x:Name="ManageTagsButton" Content="&#xE710;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="タグの管理">
+                            <Button x:Name="ManageTagsButton" AutomationProperties.Name="タグを管理" Content="&#xE710;" FontFamily="Segoe Fluent Icons" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="タグの管理">
                                 <Button.Flyout>
                                     <Flyout x:Name="ManageTagsFlyout" Opened="ManageTagsFlyout_Opened" ShouldConstrainToRootBounds="True">
                                         <Flyout.SystemBackdrop>
@@ -1647,7 +1606,7 @@
                         <Canvas x:Name="FindReplaceCanvas"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch">
-                        <Border x:Name="FindReplacePanel"
+                        <Border x:Name="FindReplacePanel" x:Load="False"
                                 Canvas.Left="0"
                                 Canvas.Top="12"
                                 BorderBrush="#333333"
@@ -1717,7 +1676,7 @@
                                             </TextBox.Resources>
                                         </TextBox>
 
-                                        <ToggleButton x:Name="MatchCaseToggleBtn" Grid.Column="2" Content="Aa" Style="{StaticResource IconToggleButtonStyle}" FontFamily="Segoe UI" FontSize="11" FontWeight="SemiBold" Width="28" Height="28" ToolTipService.ToolTip="大文字と小文字を区別" Click="MatchCaseToggleBtn_Click" />
+                                        <ToggleButton x:Name="MatchCaseToggleBtn" AutomationProperties.Name="大文字と小文字を区別" Grid.Column="2" Content="Aa" Style="{StaticResource IconToggleButtonStyle}" FontFamily="Segoe UI" FontSize="11" FontWeight="SemiBold" Width="28" Height="28" ToolTipService.ToolTip="大文字と小文字を区別" Click="MatchCaseToggleBtn_Click" />
 
                                         <TextBlock x:Name="FindCountTextBlock" Grid.Column="3" Text="0/0" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="4,0" />
 
@@ -1865,7 +1824,7 @@
                             
                             <Border Width="1" Height="16" Background="#333333" Margin="4,0" />
 
-                            <ToggleButton x:Name="WordWrapButton" Content="T" Style="{StaticResource IconToggleButtonStyle}" FontFamily="Georgia" FontSize="16" FontWeight="Normal" ToolTipService.ToolTip="右端折り返し切り替え" Click="WordWrapButton_Click" />
+                            <ToggleButton x:Name="WordWrapButton" AutomationProperties.Name="右端折り返し切り替え" Content="T" Style="{StaticResource IconToggleButtonStyle}" FontFamily="Georgia" FontSize="16" FontWeight="Normal" ToolTipService.ToolTip="右端折り返し切り替え" Click="WordWrapButton_Click" />
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -1875,7 +1834,7 @@
         </SplitView>
 
         <!-- AIリライトダイアログのオーバーレイ -->
-        <Grid x:Name="AiRewriteDialogOverlay" Grid.RowSpan="3" Background="#40000000" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+        <Grid x:Name="AiRewriteDialogOverlay" x:Load="False" AutomationProperties.Name="AIリライト" Grid.RowSpan="3" Background="#40000000" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Grid.Resources>
                 <!-- アクリル透過背景ブラシ -->
                 <AcrylicBrush x:Key="DialogBgBrush"
@@ -2055,7 +2014,7 @@
         </Grid>
 
         <!-- AIで実行ダイアログのオーバーレイ -->
-        <Grid x:Name="AiRunDialogOverlay" Grid.RowSpan="3" Background="#40000000" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+        <Grid x:Name="AiRunDialogOverlay" x:Load="False" AutomationProperties.Name="AI実行" Grid.RowSpan="3" Background="#40000000" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Grid.Resources>
                 <!-- アクリル透過背景ブラシ -->
                 <AcrylicBrush x:Key="DialogBgBrush"
@@ -2203,7 +2162,7 @@
         </Grid>
 
         <!-- AIタスク生成ダイアログのオーバーレイ -->
-        <Grid x:Name="AiTaskGenDialogOverlay" Grid.RowSpan="3" Background="#40000000" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+        <Grid x:Name="AiTaskGenDialogOverlay" x:Load="False" AutomationProperties.Name="AIタスク生成" Grid.RowSpan="3" Background="#40000000" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Grid.Resources>
                 <!-- アクリル透過背景ブラシ -->
                 <AcrylicBrush x:Key="DialogBgBrush"
@@ -2301,4 +2260,4 @@
             </Grid>
         </Grid>
     </Grid>
-</Window>
+</UserControl>

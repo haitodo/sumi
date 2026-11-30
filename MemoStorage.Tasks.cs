@@ -1,176 +1,76 @@
-using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Threading;
-using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 
-namespace sumi
+namespace sumi;
+
+[JsonSerializable(typeof(List<TaskItem>))]
+internal partial class TaskJsonContext : JsonSerializerContext { }
+
+public static partial class MemoStorage
 {
-    /// <summary>
-    /// Native AOTシリアライズ用のコンテキストクラスです。
-    /// </summary>
-    [JsonSerializable(typeof(List<TaskItem>))]
-    internal partial class TaskJsonContext : JsonSerializerContext
+    private static readonly SemaphoreSlim TaskWriteGate = new(1, 1);
+    public static Action<string>? TaskChangedAction { get; set; }
+
+    public static void LoadTasksForNoteSync(NoteData note)
     {
+        if (note.HasLoadedTasks) return;
+        using var db = OpenDatabase();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT json FROM task_lists WHERE note_id=$id";
+        cmd.Parameters.AddWithValue("$id", note.Id);
+        if (cmd.ExecuteScalar() is string json)
+        {
+            var items = JsonSerializer.Deserialize(json, TaskJsonContext.Default.ListTaskItem)!;
+            foreach (var item in items)
+            {
+                note.Tasks.Add(new TaskItemViewModel(item.Id, note.Id, item.Title, item.IsCompleted,
+                    item.IsJustDoIt, item.CreatedAt, () => TaskChangedAction?.Invoke(note.Id)));
+            }
+        }
+        note.HasLoadedTasks = true;
     }
 
-    public static partial class MemoStorage
+    private static bool WriteTasks(string id, List<TaskItem> tasks)
     {
-        private static readonly SemaphoreSlim TaskSaveGate = new(1, 1);
-
-        public static Action<string>? TaskChangedAction { get; set; }
-
-        public static void LoadTasksForNoteSync(NoteData note)
+        try
         {
-            if (note.HasLoadedTasks) return;
-
-            string tasksFile = Path.Combine(NotesFolderPath, $"note_{note.Id}.tasks");
-            if (File.Exists(tasksFile))
-            {
-                try
-                {
-                    using var fs = new FileStream(tasksFile, FileMode.Open, FileAccess.Read, FileShare.Read);
-                    var items = JsonSerializer.Deserialize(fs, TaskJsonContext.Default.ListTaskItem);
-                    if (items != null)
-                    {
-                        lock (note.Tasks)
-                        {
-                            foreach (var item in items)
-                            {
-                                var vm = new TaskItemViewModel(
-                                    item.Id,
-                                    note.Id,
-                                    item.Title,
-                                    item.IsCompleted,
-                                    item.IsJustDoIt,
-                                    item.CreatedAt,
-                                    () => TaskChangedAction?.Invoke(note.Id)
-                                );
-                                note.Tasks.Add(vm);
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[LoadTasksForNoteSync Error] {ex.Message}");
-                }
-            }
-            note.HasLoadedTasks = true;
+            using var db = OpenDatabase();
+            using var transaction = db.BeginTransaction();
+            using var cmd = db.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                UPDATE notes SET open_tasks=$open, just_do_it_tasks=$doit WHERE id=$id;
+                INSERT INTO task_lists(note_id, json) SELECT id, $json FROM notes WHERE id=$id
+                    ON CONFLICT(note_id) DO UPDATE SET json=excluded.json;
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$open", tasks.Count(t => !t.IsCompleted));
+            cmd.Parameters.AddWithValue("$doit", tasks.Count(t => t.IsJustDoIt));
+            cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(tasks, TaskJsonContext.Default.ListTaskItem));
+            cmd.ExecuteNonQuery();
+            transaction.Commit();
+            return true;
         }
-
-        public static async Task<bool> SaveTasksAtomicAsync(string id, List<TaskItem> tasks)
+        catch (SqliteException ex)
         {
-            await TaskSaveGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                string tasksFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks");
-                string tempFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks.{Guid.NewGuid():N}.tmp");
-
-                int maxRetries = 5;
-                int delayMs = 100;
-                for (int i = 0; i < maxRetries; i++)
-                {
-                    try
-                    {
-                        using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
-                        {
-                            await JsonSerializer.SerializeAsync(fs, tasks, TaskJsonContext.Default.ListTaskItem).ConfigureAwait(false);
-                            fs.Flush(true);
-                        }
-
-                        if (File.Exists(tasksFile))
-                        {
-                            File.Replace(tempFile, tasksFile, null);
-                            using (var fs = new FileStream(tasksFile, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
-                            {
-                                fs.Flush(true);
-                            }
-                        }
-                        else
-                        {
-                            File.Move(tempFile, tasksFile);
-                        }
-
-                        return true;
-                    }
-                    catch (IOException ex) when (i < maxRetries - 1)
-                    {
-                        Debug.WriteLine($"[SaveTasksAtomicAsync Retry {i + 1}] IOException: {ex.Message}");
-                        await Task.Delay(delayMs);
-                        delayMs *= 2;
-                    }
-                }
-
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[SaveTasksAtomicAsync Error] {ex.Message}");
-                return false;
-            }
-            finally
-            {
-                TaskSaveGate.Release();
-            }
+            Debug.WriteLine($"[Save tasks] {ex.Message}");
+            return false;
         }
+    }
 
-        public static bool SaveTasksSync(string id, List<TaskItem> tasks)
-        {
-            TaskSaveGate.Wait();
-            try
-            {
-                string tasksFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks");
-                string tempFile = Path.Combine(NotesFolderPath, $"note_{id}.tasks.{Guid.NewGuid():N}.tmp");
+    public static async Task<bool> SaveTasksAtomicAsync(string id, List<TaskItem> tasks)
+    {
+        await TaskWriteGate.WaitAsync().ConfigureAwait(false);
+        try { return await Task.Run(() => WriteTasks(id, tasks)).ConfigureAwait(false); }
+        finally { TaskWriteGate.Release(); }
+    }
 
-                int maxRetries = 5;
-                int delayMs = 100;
-                for (int i = 0; i < maxRetries; i++)
-                {
-                    try
-                    {
-                        using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: false))
-                        {
-                            JsonSerializer.Serialize(fs, tasks, TaskJsonContext.Default.ListTaskItem);
-                            fs.Flush(true);
-                        }
-
-                        if (File.Exists(tasksFile))
-                        {
-                            File.Replace(tempFile, tasksFile, null);
-                            using (var fs = new FileStream(tasksFile, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
-                            {
-                                fs.Flush(true);
-                            }
-                        }
-                        else
-                        {
-                            File.Move(tempFile, tasksFile);
-                        }
-
-                        return true;
-                    }
-                    catch (IOException) when (i < maxRetries - 1)
-                    {
-                        System.Threading.Thread.Sleep(delayMs);
-                        delayMs *= 2;
-                    }
-                }
-
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[SaveTasksSync Error] {ex.Message}");
-                return false;
-            }
-            finally
-            {
-                TaskSaveGate.Release();
-            }
-        }
+    public static bool SaveTasksSync(string id, List<TaskItem> tasks)
+    {
+        TaskWriteGate.Wait();
+        try { return WriteTasks(id, tasks); }
+        finally { TaskWriteGate.Release(); }
     }
 }

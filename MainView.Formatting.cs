@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Media;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
         /// <param name="preserveFormatting">
         /// true の場合、RTF 読み込み直後に呼ばれるケース向けに、個々の文字サイズ・ウェイトの上書きをスキップする。
@@ -1067,81 +1067,56 @@ namespace sumi
                 _memoScrollViewer.PointerWheelChanged += ScrollViewer_PointerWheelChanged;
             }
 
-            // TTFP最適化: コントロールが完全に描画完了・初期化された後に、テキストの適用とテーマ設定を行う。
-            if (_pendingNote != null)
+            RestoreStartupEditor();
+        }
+
+        private void RestoreStartupEditor()
+        {
+            if (_startupDocument is not { } document) return;
+            _startupDocument = null;
+            DisplayDocument(document);
+            if (SidebarSplitView.IsPaneOpen && _leftView == null)
+                UpdateSidebarControls(_currentSidebarView, right: false, showContent: true);
+            if (RightSidebarSplitView.IsPaneOpen && _rightView == null)
+                UpdateSidebarControls(_currentRightSidebarView, right: true, showContent: true);
+            _isInitializing = false;
+            MemoTextBox.Focus(FocusState.Programmatic);
+            int end = MemoStorage.CurrentNote.CharCount;
+            MemoTextBox.Document.Selection.SetRange(end, end);
+            UpdateFormatButtonStates();
+        }
+
+        private void DisplayDocument(StoredDocument document)
+        {
+            var note = MemoStorage.CurrentNote;
+            _isRestoring = true;
+            try
             {
-                string id = _pendingNote.Id;
-                var pendingNoteCopy = _pendingNote;
-                _pendingNote = null;
-
-                this.DispatcherQueue.TryEnqueue(
-                    Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                    () =>
-                    {
-                        MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-                        _isRestoring = true;
-
-                        string rtfData = MemoStorage.LoadNoteRtf(id);
-                        try
-                        {
-                            if (rtfData.StartsWith("{\\rtf1"))
-                            {
-                                MemoTextBox.Document.SetText(TextSetOptions.FormatRtf, rtfData);
-                                // 個別装飾（太字・ハイライト等）を保護しつつ、新規入力行のためにデフォルト書式を登録する
-                                ApplyGlobalThemeToEditor(preserveFormatting: true);
-                            }
-                            else
-                            {
-                                MemoTextBox.Document.SetText(TextSetOptions.None, rtfData);
-                                ApplyGlobalThemeToEditor(preserveFormatting: false, isPlainText: true);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"[RTF Load Fallback Error] {ex.Message}");
-                            MemoTextBox.Document.SetText(TextSetOptions.None, rtfData);
-                            ApplyGlobalThemeToEditor(preserveFormatting: false, isPlainText: true);
-                        }
-
-                        // RichEditBoxに読み込ませた直後に、OSネイティブの解析結果（プレーンテキスト）を正確に取得
-                        MemoTextBox.Document.GetText(TextGetOptions.UseLf, out string plainText);
-                        if (plainText.EndsWith("\r") || plainText.EndsWith("\n"))
-                            plainText = plainText.Substring(0, plainText.Length - 1);
-
-                        if (PlaceholderTextBlock != null)
-                        {
-                            PlaceholderTextBlock.Visibility = string.IsNullOrEmpty(plainText) ? Visibility.Visible : Visibility.Collapsed;
-                        }
-
-                        // 起動直後、ネイティブ解析結果を用いてタイトルと文字数を確実に同期・更新する
-                        if (pendingNoteCopy != null)
-                        {
-                            lock (MemoStorage.Notes)
-                            {
-                                pendingNoteCopy.Content = plainText;
-                                pendingNoteCopy.Title = MemoStorage.GetTitleFromContent(plainText);
-                                pendingNoteCopy.CharCount = plainText.Length;
-                            }
-                            TitleTextBlock.Text = pendingNoteCopy.Title;
-                            UpdateCharCount(pendingNoteCopy.CharCount);
-                        }
-
-                        // ネストした TryEnqueue で非同期の TextChanged 処理を完全にやり過ごしてから状態を復帰する
-                        this.DispatcherQueue.TryEnqueue(
-                            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                            () =>
-                            {
-                                MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-                                MemoTextBox.TextChanged += MemoTextBox_TextChanged;
-                                _isRestoring = false;
-                                _isDirty = false; // 起動時の自動汚染を防ぐために確実に false にする
-                                MemoTextBox.Focus(FocusState.Programmatic);
-                                int pos = GetCaretEndPosition();
-                                MemoTextBox.Document.Selection.SetRange(pos, pos);
-                                UpdateFormatButtonStates();
-                            });
-                    });
+                if (document.Rtf.StartsWith("{\\rtf1", StringComparison.Ordinal))
+                {
+                    MemoTextBox.Document.SetText(TextSetOptions.FormatRtf, document.Rtf);
+                    // Sumi's saved RTF already includes character and paragraph formatting.
+                    if (document.Theme != MemoStorage.EditorTheme)
+                        ApplyGlobalThemeToEditor(preserveFormatting: true);
+                }
+                else
+                {
+                    MemoTextBox.Document.SetText(TextSetOptions.None, note.Content);
+                    ApplyGlobalThemeToEditor(isPlainText: true);
+                }
             }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Restore document] {ex.Message}");
+                MemoTextBox.Document.SetText(TextSetOptions.None, note.Content);
+                ApplyGlobalThemeToEditor(isPlainText: true);
+            }
+            finally { _isRestoring = false; }
+
+            TitleTextBlock.Text = note.Title;
+            PlaceholderTextBlock.Visibility = VisibleWhen(note.CharCount == 0);
+            UpdateCharCount(note.CharCount);
+            UpdateHeaderTags();
         }
 
         private void MemoTextBox_Unloaded(object sender, RoutedEventArgs e)
@@ -1315,11 +1290,7 @@ namespace sumi
 
         private void AddSelectedLinesAsTasks(string selectedText)
         {
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
             if (currentNote == null) return;
 
             MemoStorage.LoadTasksForNoteSync(currentNote);

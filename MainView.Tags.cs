@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Media;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
         private static readonly Brush DefaultTagBackgroundBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0x33, 0x33, 0x33));
         private static readonly Brush DefaultTagForegroundBrush = new SolidColorBrush(ColorHelper.FromArgb(255, 0xcc, 0xcc, 0xcc));
@@ -180,46 +180,17 @@ namespace sumi
             container.Children.Add(btn);
         }
 
-        private void SetSidebarActiveTagFilterUI()
+        private void SetSidebarActiveTagFilterUI() =>
+            UpdateActiveTagFilterUI(SidebarActiveTagFilterGrid, SidebarActiveTagFilterTextBlock, _activeLeftTagFilter);
+
+        private void SetRightSidebarActiveTagFilterUI() =>
+            UpdateActiveTagFilterUI(RightSidebarActiveTagFilterGrid, RightSidebarActiveTagFilterTextBlock, _activeRightTagFilter);
+
+        private static void UpdateActiveTagFilterUI(Grid? grid, TextBlock? text, string filter)
         {
-            UpdateActiveTagFilterUI(
-                SidebarActiveTagFilterGrid,
-                SidebarActiveTagFilterTextBlock,
-                _activeLeftTagFilter,
-                SidebarNoteSearchBox?.Text ?? string.Empty,
-                PopulateSidebarNotesList);
-        }
-
-        private void SetRightSidebarActiveTagFilterUI()
-        {
-            UpdateActiveTagFilterUI(
-                RightSidebarActiveTagFilterGrid,
-                RightSidebarActiveTagFilterTextBlock,
-                _activeRightTagFilter,
-                RightSidebarNoteSearchBox?.Text ?? string.Empty,
-                PopulateRightSidebarNotesList);
-        }
-
-        private void UpdateActiveTagFilterUI(
-            Grid? filterGrid,
-            TextBlock? filterTextBlock,
-            string activeTagFilter,
-            string searchText,
-            Action<string> populateNotesList)
-        {
-            if (filterGrid == null || filterTextBlock == null) return;
-
-            if (string.IsNullOrEmpty(activeTagFilter))
-            {
-                filterGrid.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                filterGrid.Visibility = Visibility.Visible;
-                filterTextBlock.Text = activeTagFilter == "Untagged" ? "タグなし" : activeTagFilter;
-            }
-
-            populateNotesList(searchText);
+            if (grid == null || text == null) return;
+            grid.Visibility = VisibleWhen(filter.Length > 0);
+            text.Text = filter == "Untagged" ? "タグなし" : filter;
         }
 
         private void ClearSidebarActiveTagFilter_Click(object sender, RoutedEventArgs e)
@@ -228,6 +199,7 @@ namespace sumi
             MemoStorage.LastSelectedTag = string.Empty;
             QueueSaveSettings();
             SetSidebarActiveTagFilterUI();
+            PopulateSidebarNotesList(SidebarNoteSearchBox.Text);
         }
 
         private void ClearRightSidebarActiveTagFilter_Click(object sender, RoutedEventArgs e)
@@ -236,6 +208,7 @@ namespace sumi
             MemoStorage.LastSelectedRightTag = string.Empty;
             QueueSaveSettings();
             SetRightSidebarActiveTagFilterUI();
+            PopulateRightSidebarNotesList(RightSidebarNoteSearchBox.Text);
         }
 
         private void SidebarTagSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -261,11 +234,7 @@ namespace sumi
             if (HeaderTagsPanel == null) return;
             HeaderTagsPanel.Children.Clear();
 
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
 
             if (currentNote != null)
             {
@@ -321,11 +290,7 @@ namespace sumi
             if (ManageTagsListContainer == null) return;
             ManageTagsListContainer.Children.Clear();
 
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
 
             if (currentNote == null) return;
             var allTags = MemoStorage.GetAllTags();
@@ -355,7 +320,7 @@ namespace sumi
                     if (!currentNote.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
                     {
                         currentNote.Tags.Add(tag);
-                        QueueSaveSettings();
+                        MemoStorage.SaveNoteLabels(currentNote);
                         UpdateHeaderTags();
                         RefreshAllTagsViews();
                     }
@@ -366,7 +331,7 @@ namespace sumi
                     if (currentNote.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
                     {
                         currentNote.Tags.Remove(tag);
-                        QueueSaveSettings();
+                        MemoStorage.SaveNoteLabels(currentNote);
                         UpdateHeaderTags();
                         RefreshAllTagsViews();
                     }
@@ -415,14 +380,7 @@ namespace sumi
 
                 delBtn.Click += (s, ev) =>
                 {
-                    lock (MemoStorage.Notes)
-                    {
-                        foreach (var note in MemoStorage.Notes)
-                        {
-                            note.Tags.Remove(tag);
-                        }
-                    }
-                    QueueSaveSettings();
+                    MemoStorage.DeleteTag(tag);
                     UpdateHeaderTags();
                     PopulateManageTagsList();
                     RefreshAllTagsViews();
@@ -437,10 +395,9 @@ namespace sumi
 
         private void RefreshAllTagsViews()
         {
-            PopulateTagsView();
-            PopulateRightTagsView();
-            PopulateSidebarNotesList(SidebarNoteSearchBox != null ? SidebarNoteSearchBox.Text : "");
-            PopulateRightSidebarNotesList(RightSidebarNoteSearchBox != null ? RightSidebarNoteSearchBox.Text : "");
+            if (SidebarSplitView.IsPaneOpen && _currentSidebarView == SidebarView.Tags) PopulateTagsView();
+            if (RightSidebarSplitView.IsPaneOpen && _currentRightSidebarView == SidebarView.Tags) PopulateRightTagsView();
+            RefreshAllNotesLists();
         }
 
         private void AddTag_Click(object sender, RoutedEventArgs e)
@@ -463,18 +420,14 @@ namespace sumi
             string text = NewTagTextBox.Text.Trim().Replace("|", "_").Replace(",", "_");
             if (!string.IsNullOrEmpty(text))
             {
-                NoteData? currentNote = null;
-                lock (MemoStorage.Notes)
-                {
-                    currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-                }
+                var currentNote = MemoStorage.CurrentNote;
 
                 if (currentNote != null)
                 {
                     if (!currentNote.Tags.Contains(text, StringComparer.OrdinalIgnoreCase))
                     {
                         currentNote.Tags.Add(text);
-                        QueueSaveSettings();
+                        MemoStorage.SaveNoteLabels(currentNote);
                         UpdateHeaderTags();
                         RefreshAllTagsViews();
                     }

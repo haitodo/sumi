@@ -4,7 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
         /// <summary>
         /// 左右のサイドバーの表示・非表示を切り替えます。
@@ -31,12 +31,10 @@ namespace sumi
                 // 両方閉じている場合は、両方を表示する
                 if (SidebarSplitView != null && !SidebarSplitView.IsPaneOpen)
                 {
-                    PopulateSidebarView(_currentSidebarView);
                     SidebarSplitView.IsPaneOpen = true;
                 }
                 if (RightSidebarSplitView != null && !RightSidebarSplitView.IsPaneOpen)
                 {
-                    PopulateRightSidebarView(_currentRightSidebarView);
                     RightSidebarSplitView.IsPaneOpen = true;
                 }
             }
@@ -66,6 +64,7 @@ namespace sumi
         private void SidebarSplitView_PaneOpening(SplitView sender, object args)
         {
             _isLeftSidebarTargetOpen = true;
+            if (!_isInitializing) UpdateSidebarControls(_currentSidebarView, right: false, showContent: true);
             UpdateSidebarToggleButtonState();
         }
 
@@ -78,6 +77,7 @@ namespace sumi
         private void RightSidebarSplitView_PaneOpening(SplitView sender, object args)
         {
             _isRightSidebarTargetOpen = true;
+            if (!_isInitializing) UpdateSidebarControls(_currentRightSidebarView, right: true, showContent: true);
             UpdateSidebarToggleButtonState();
         }
 
@@ -89,15 +89,7 @@ namespace sumi
 
         private void HamburgerButton_Click(object sender, RoutedEventArgs e)
         {
-            if (SidebarSplitView != null)
-            {
-                bool targetOpen = !SidebarSplitView.IsPaneOpen;
-                if (targetOpen)
-                {
-                    PopulateSidebarView(_currentSidebarView);
-                }
-                SidebarSplitView.IsPaneOpen = targetOpen;
-            }
+            SidebarSplitView.IsPaneOpen = !SidebarSplitView.IsPaneOpen;
         }
 
         private void NotesMenuButton_Click(object sender, RoutedEventArgs e)
@@ -157,76 +149,19 @@ namespace sumi
 
         private void RightHamburgerButton_Click(object sender, RoutedEventArgs e)
         {
-            if (RightSidebarSplitView != null)
-            {
-                bool targetOpen = !RightSidebarSplitView.IsPaneOpen;
-                RightSidebarSplitView.IsPaneOpen = targetOpen;
-                if (targetOpen)
-                {
-                    PopulateRightSidebarView(_currentRightSidebarView);
-                }
-            }
+            RightSidebarSplitView.IsPaneOpen = !RightSidebarSplitView.IsPaneOpen;
         }
+
+        private Grid? _leftView;
+        private Grid? _rightView;
 
         private void SetSidebarView(SidebarView view)
         {
             _currentSidebarView = view;
             MemoStorage.LastSidebarView = view.ToString();
             QueueSaveSettings();
-
-            // Update Title Text
-            if (PaneTitleTextBlock != null)
-            {
-                PaneTitleTextBlock.Text = view switch
-                {
-                    SidebarView.Notes => "Notes",
-                    SidebarView.Tasks => "Tasks",
-                    SidebarView.AllTasks => "All Tasks",
-                    SidebarView.JustDoIt => "Just Do It",
-                    SidebarView.Tags => "Tags",
-                    _ => ""
-                };
-            }
-
-            // Update Indicators
-            if (NotesActiveIndicator != null) NotesActiveIndicator.Visibility = view == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (TasksActiveIndicator != null) TasksActiveIndicator.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (AllTasksActiveIndicator != null) AllTasksActiveIndicator.Visibility = view == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (JustDoItActiveIndicator != null) JustDoItActiveIndicator.Visibility = view == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (TagsActiveIndicator != null) TagsActiveIndicator.Visibility = view == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-
-            // Update Containers Visibility
-            if (NotesViewContainer != null) NotesViewContainer.Visibility = view == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (TasksViewContainer != null) TasksViewContainer.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (AllTasksViewContainer != null) AllTasksViewContainer.Visibility = view == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (JustDoItViewContainer != null) JustDoItViewContainer.Visibility = view == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (TagsViewContainer != null) TagsViewContainer.Visibility = view == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-
-            // Update DeleteModeButton Visibility & Checked state
-            if (DeleteModeButton != null)
-            {
-                DeleteModeButton.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-                if (view != SidebarView.Tasks)
-                {
-                    DeleteModeButton.IsChecked = false;
-                }
-            }
-            if (ClearCompletedTasksButton != null)
-            {
-                ClearCompletedTasksButton.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            }
-
-            // Open pane if closed
-            if (SidebarSplitView != null && !SidebarSplitView.IsPaneOpen)
-            {
-                PopulateSidebarView(view);
-                SidebarSplitView.IsPaneOpen = true;
-            }
-            else
-            {
-                // Pane is already open, populate directly
-                PopulateSidebarView(view);
-            }
+            if (SidebarSplitView.IsPaneOpen) UpdateSidebarControls(view, right: false, showContent: true);
+            else SidebarSplitView.IsPaneOpen = true;
         }
 
         private void SetRightSidebarView(SidebarView view)
@@ -234,67 +169,55 @@ namespace sumi
             _currentRightSidebarView = view;
             MemoStorage.LastRightSidebarView = view.ToString();
             QueueSaveSettings();
-
-            // Update Title Text
-            if (RightPaneTitleTextBlock != null)
-            {
-                RightPaneTitleTextBlock.Text = view switch
-                {
-                    SidebarView.Notes => "Notes",
-                    SidebarView.Tasks => "Tasks",
-                    SidebarView.AllTasks => "All Tasks",
-                    SidebarView.JustDoIt => "Just Do It",
-                    SidebarView.Tags => "Tags",
-                    _ => ""
-                };
-            }
-
-            // Update Indicators
-            if (RightNotesActiveIndicator != null) RightNotesActiveIndicator.Visibility = view == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTasksActiveIndicator != null) RightTasksActiveIndicator.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightAllTasksActiveIndicator != null) RightAllTasksActiveIndicator.Visibility = view == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightJustDoItActiveIndicator != null) RightJustDoItActiveIndicator.Visibility = view == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTagsActiveIndicator != null) RightTagsActiveIndicator.Visibility = view == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-
-            // Update Containers Visibility
-            if (RightNotesViewContainer != null) RightNotesViewContainer.Visibility = view == SidebarView.Notes ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTasksViewContainer != null) RightTasksViewContainer.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightAllTasksViewContainer != null) RightAllTasksViewContainer.Visibility = view == SidebarView.AllTasks ? Visibility.Visible : Visibility.Collapsed;
-            if (RightJustDoItTasksViewContainer != null) RightJustDoItTasksViewContainer.Visibility = view == SidebarView.JustDoIt ? Visibility.Visible : Visibility.Collapsed;
-            if (RightTagsViewContainer != null) RightTagsViewContainer.Visibility = view == SidebarView.Tags ? Visibility.Visible : Visibility.Collapsed;
-
-            // Update RightDeleteModeButton Visibility & Checked state
-            if (RightDeleteModeButton != null)
-            {
-                RightDeleteModeButton.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-                if (view != SidebarView.Tasks)
-                {
-                    RightDeleteModeButton.IsChecked = false;
-                }
-            }
-            if (RightClearCompletedTasksButton != null)
-            {
-                RightClearCompletedTasksButton.Visibility = view == SidebarView.Tasks ? Visibility.Visible : Visibility.Collapsed;
-            }
-
-            // Open pane if closed
-            if (RightSidebarSplitView != null && !RightSidebarSplitView.IsPaneOpen)
-            {
-                PopulateRightSidebarView(view);
-                RightSidebarSplitView.IsPaneOpen = true;
-            }
-            else
-            {
-                // Pane is already open, populate directly
-                PopulateRightSidebarView(view);
-            }
+            if (RightSidebarSplitView.IsPaneOpen) UpdateSidebarControls(view, right: true, showContent: true);
+            else RightSidebarSplitView.IsPaneOpen = true;
         }
+
+        private void UpdateSidebarControls(SidebarView view, bool right, bool showContent)
+        {
+            (right ? RightPaneTitleTextBlock : PaneTitleTextBlock).Text = view switch
+            {
+                SidebarView.AllTasks => "All Tasks",
+                SidebarView.JustDoIt => "Just Do It",
+                _ => view.ToString()
+            };
+            (right ? RightNotesActiveIndicator : NotesActiveIndicator).Visibility = VisibleWhen(view == SidebarView.Notes);
+            (right ? RightTasksActiveIndicator : TasksActiveIndicator).Visibility = VisibleWhen(view == SidebarView.Tasks);
+            (right ? RightAllTasksActiveIndicator : AllTasksActiveIndicator).Visibility = VisibleWhen(view == SidebarView.AllTasks);
+            (right ? RightJustDoItActiveIndicator : JustDoItActiveIndicator).Visibility = VisibleWhen(view == SidebarView.JustDoIt);
+            (right ? RightTagsActiveIndicator : TagsActiveIndicator).Visibility = VisibleWhen(view == SidebarView.Tags);
+
+            var delete = right ? RightDeleteModeButton : DeleteModeButton;
+            delete.Visibility = VisibleWhen(view == SidebarView.Tasks);
+            (right ? RightClearCompletedTasksButton : ClearCompletedTasksButton).Visibility = delete.Visibility;
+            if (view != SidebarView.Tasks) delete.IsChecked = false;
+            if (!showContent) return;
+
+            string name = view switch
+            {
+                SidebarView.Notes => right ? nameof(RightNotesViewContainer) : nameof(NotesViewContainer),
+                SidebarView.Tasks => right ? nameof(RightTasksViewContainer) : nameof(TasksViewContainer),
+                SidebarView.AllTasks => right ? nameof(RightAllTasksViewContainer) : nameof(AllTasksViewContainer),
+                SidebarView.JustDoIt => right ? nameof(RightJustDoItTasksViewContainer) : nameof(JustDoItViewContainer),
+                _ => right ? nameof(RightTagsViewContainer) : nameof(TagsViewContainer)
+            };
+            var next = (Grid)FindName(name);
+            ref Grid? previous = ref (right ? ref _rightView : ref _leftView);
+            if (previous != null && previous != next) previous.Visibility = Visibility.Collapsed;
+            previous = next;
+            next.Visibility = Visibility.Visible;
+            if (right) PopulateRightSidebarView(view);
+            else PopulateSidebarView(view);
+        }
+
+        private static Visibility VisibleWhen(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
         private void PopulateSidebarView(SidebarView view)
         {
             if (view == SidebarView.Notes)
             {
                 if (SidebarNoteSearchBox != null) SidebarNoteSearchBox.Text = string.Empty;
+                SetSidebarActiveTagFilterUI();
                 PopulateSidebarNotesList();
                 SidebarNoteSearchBox?.Focus(FocusState.Programmatic);
             }
@@ -323,6 +246,7 @@ namespace sumi
             if (view == SidebarView.Notes)
             {
                 if (RightSidebarNoteSearchBox != null) RightSidebarNoteSearchBox.Text = string.Empty;
+                SetRightSidebarActiveTagFilterUI();
                 PopulateRightSidebarNotesList();
                 RightSidebarNoteSearchBox?.Focus(FocusState.Programmatic);
             }
@@ -348,6 +272,7 @@ namespace sumi
 
         private void SidebarSplitView_PaneOpened(SplitView sender, object args)
         {
+            if (MemoStorage.IsSidebarOpen) return;
             MemoStorage.IsSidebarOpen = true;
             QueueSaveSettings();
 
@@ -364,12 +289,14 @@ namespace sumi
 
         private void SidebarSplitView_PaneClosed(SplitView sender, object args)
         {
+            if (!MemoStorage.IsSidebarOpen) return;
             MemoStorage.IsSidebarOpen = false;
             QueueSaveSettings();
         }
 
         private void RightSidebarSplitView_PaneOpened(SplitView sender, object args)
         {
+            if (MemoStorage.IsRightSidebarOpen) return;
             MemoStorage.IsRightSidebarOpen = true;
             QueueSaveSettings();
 
@@ -386,6 +313,7 @@ namespace sumi
 
         private void RightSidebarSplitView_PaneClosed(SplitView sender, object args)
         {
+            if (!MemoStorage.IsRightSidebarOpen) return;
             MemoStorage.IsRightSidebarOpen = false;
             QueueSaveSettings();
         }

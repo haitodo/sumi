@@ -8,30 +8,9 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
-        private void PreloadNoteContentForSearch()
-        {
-            List<NoteData> notes;
-            string currentNoteId = MemoStorage.CurrentNoteId;
-            lock (MemoStorage.Notes)
-            {
-                notes = new List<NoteData>(MemoStorage.Notes);
-            }
-
-            foreach (var note in notes)
-            {
-                // The editor owns the current note's live cache while it is open.
-                if (note.Id != currentNoteId)
-                {
-                    MemoStorage.EnsureNoteLoaded(note);
-                }
-            }
-
-            this.DispatcherQueue.TryEnqueue(
-                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                RefreshAllNotesLists);
-        }
+        private readonly Dictionary<ItemsRepeater, CancellationTokenSource> _noteSearches = new();
 
         private void HighlightTimer_Tick(object? sender, object e)
         {
@@ -99,12 +78,14 @@ namespace sumi
             PopulateNotesList(NoteSearchBox?.Text ?? string.Empty);
         }
 
-        private void NoteSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        private async void NoteSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 _noteSearchTimer.Stop();
-                PopulateNotesList(NoteSearchBox.Text);
+                e.Handled = true;
+                string query = NoteSearchBox.Text;
+                if (!await PopulateNotesList(query) || NoteSearchBox.Text != query || !NotesFlyout.IsOpen) return;
                 var pinnedVMs = PinnedListView.ItemsSource as List<NoteItemViewModel>;
                 if (pinnedVMs != null && pinnedVMs.Count > 0)
                 {
@@ -135,12 +116,14 @@ namespace sumi
             PopulateSidebarNotesList(SidebarNoteSearchBox?.Text ?? string.Empty);
         }
 
-        private void SidebarNoteSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        private async void SidebarNoteSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 _sidebarNoteSearchTimer.Stop();
-                PopulateSidebarNotesList(SidebarNoteSearchBox.Text);
+                e.Handled = true;
+                string query = SidebarNoteSearchBox.Text;
+                if (!await PopulateSidebarNotesList(query) || SidebarNoteSearchBox.Text != query || !SidebarSplitView.IsPaneOpen) return;
                 var pinnedVMs = SidebarPinnedListView.ItemsSource as List<NoteItemViewModel>;
                 if (pinnedVMs != null && pinnedVMs.Count > 0)
                 {
@@ -268,7 +251,7 @@ namespace sumi
                     {
                         note.IsPinned = !note.IsPinned;
                     }
-                    QueueSaveSettings();
+                    MemoStorage.SaveNoteLabels(note);
 
                     // ハイライトの開始
                     _highlightedNoteId = note.Id;
@@ -320,96 +303,22 @@ namespace sumi
                 }
             }
 
-            MemoStorage.SetCurrentNote(id, updateLastOpened, persistMetadata: false);
+            _scheduler.Cancel();
+            var document = MemoStorage.OpenNote(id, updateLastOpened);
+            DisplayDocument(document);
             QueueSaveSettings();
-
-            NoteData? note = null;
-            lock (MemoStorage.Notes)
-            {
-                note = MemoStorage.Notes.Find(n => n.Id == id);
-            }
-
-            if (note != null)
-            {
-                MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-                _isRestoring = true;
-
-                string rtfData = MemoStorage.LoadNoteRtf(id);
-                try
-                {
-                    if (rtfData.StartsWith("{\\rtf1"))
-                    {
-                        MemoTextBox.Document.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf, rtfData);
-                        // 既存の文字装飾を保護しながら、末尾の段落記号や新規入力箇所の基準サイズを設定値に合わせる
-                        ApplyGlobalThemeToEditor(preserveFormatting: true);
-                    }
-                    else
-                    {
-                        MemoTextBox.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, rtfData);
-                        // プレーンテキストの場合は、現在のデフォルトテーマ（フォントファミリー、サイズ、行間等）を適用する。
-                        ApplyGlobalThemeToEditor(preserveFormatting: false, isPlainText: true);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[RTF Load Fallback Error] {ex.Message}");
-                    MemoTextBox.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, rtfData);
-                    ApplyGlobalThemeToEditor(preserveFormatting: false, isPlainText: true);
-                }
-
-                TitleTextBlock.Text = note.Title;
-                UpdateCharCount(note.CharCount);
-                UpdateHeaderTags();
-
-                if (PlaceholderTextBlock != null)
-                {
-                    MemoTextBox.Document.GetText(Microsoft.UI.Text.TextGetOptions.UseLf, out string plainText);
-                    if (plainText.EndsWith("\r") || plainText.EndsWith("\n"))
-                        plainText = plainText.Substring(0, plainText.Length - 1);
-                    PlaceholderTextBlock.Visibility = string.IsNullOrEmpty(plainText) ? Visibility.Visible : Visibility.Collapsed;
-                }
-
-                if (SidebarSplitView != null && SidebarSplitView.IsPaneOpen)
-                {
-                    if (_currentSidebarView == SidebarView.Tasks)
-                    {
-                        PopulateCurrentTasks();
-                    }
-                    else if (_currentSidebarView == SidebarView.Notes)
-                    {
-                        PopulateSidebarNotesList(SidebarNoteSearchBox.Text);
-                    }
-                }
-                if (RightSidebarSplitView != null && RightSidebarSplitView.IsPaneOpen)
-                {
-                    if (_currentRightSidebarView == SidebarView.Tasks)
-                    {
-                        PopulateRightCurrentTasks();
-                    }
-                    else if (_currentRightSidebarView == SidebarView.Notes)
-                    {
-                        PopulateRightSidebarNotesList(RightSidebarNoteSearchBox.Text);
-                    }
-                }
-
-                this.DispatcherQueue.TryEnqueue(
-                    Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                    () =>
-                    {
-                        MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-                        MemoTextBox.TextChanged += MemoTextBox_TextChanged;
-                        _isRestoring = false;
-                        UpdateFormatButtonStates();
-                    });
-            }
+            if (SidebarSplitView.IsPaneOpen && _currentSidebarView == SidebarView.Tasks) PopulateCurrentTasks();
+            if (RightSidebarSplitView.IsPaneOpen && _currentRightSidebarView == SidebarView.Tasks) PopulateRightCurrentTasks();
+            RefreshAllNotesLists();
+            UpdateFormatButtonStates();
         }
 
         /// <summary>
         /// Ctrl+[ で一つ前のメモに移動します（先頭の場合は移動しない）。
         /// </summary>
-        private void NavigateToPreviousNote()
+        private async void NavigateToPreviousNote()
         {
-            var ordered = GetOrderedNoteIds();
+            var ordered = await GetOrderedNoteIdsAsync();
             int idx = ordered.IndexOf(MemoStorage.CurrentNoteId);
             if (idx > 0)
             {
@@ -421,9 +330,9 @@ namespace sumi
         /// <summary>
         /// Ctrl+] で一つ次のメモに移動します（末尾の場合は移動しない）。
         /// </summary>
-        private void NavigateToNextNote()
+        private async void NavigateToNextNote()
         {
-            var ordered = GetOrderedNoteIds();
+            var ordered = await GetOrderedNoteIdsAsync();
             int idx = ordered.IndexOf(MemoStorage.CurrentNoteId);
             if (idx >= 0 && idx < ordered.Count - 1)
             {
@@ -435,14 +344,14 @@ namespace sumi
         /// <summary>
         /// ピン留め優先、LastOpened降順でソートしたメモIDリストを返します。
         /// </summary>
-        private List<string> GetOrderedNoteIds()
+        private async Task<List<string>> GetOrderedNoteIdsAsync()
         {
             List<NoteData> notes;
             bool isSidebarNotesActive = SidebarSplitView != null && SidebarSplitView.IsPaneOpen && _currentSidebarView == SidebarView.Notes;
             string activeQuery = isSidebarNotesActive ? (SidebarNoteSearchBox?.Text ?? string.Empty) : string.Empty;
             if (isSidebarNotesActive && (!string.IsNullOrWhiteSpace(activeQuery) || !string.IsNullOrEmpty(_activeLeftTagFilter)))
             {
-                notes = GetFilteredNotes(activeQuery, _activeLeftTagFilter);
+                notes = await GetFilteredNotesAsync(activeQuery, _activeLeftTagFilter);
             }
             else
             {
@@ -460,46 +369,20 @@ namespace sumi
             return notes.ConvertAll(n => n.Id);
         }
 
-        private List<NoteData> GetFilteredNotes(string filter, string tagFilter = "")
+        private async Task<List<NoteData>> GetFilteredNotesAsync(string filter, string tagFilter, CancellationToken token = default)
         {
             string query = filter.Trim();
-            List<NoteData> notes;
-            lock (MemoStorage.Notes)
+            var matches = query.Length == 0 ? null :
+                await Task.Run(() => MemoStorage.FindBodyMatches(query, token), token);
+            token.ThrowIfCancellationRequested();
+            return MemoStorage.Notes.FindAll(note =>
             {
-                notes = new List<NoteData>(MemoStorage.Notes);
-            }
-
-            var filteredNotes = new List<NoteData>(notes.Count);
-            foreach (var note in notes)
-            {
-                if (string.IsNullOrEmpty(query))
-                {
-                    if (!string.IsNullOrEmpty(tagFilter))
-                    {
-                        if (tagFilter == "Untagged" && note.Tags.Count > 0) continue;
-                        if (tagFilter != "Untagged" && !note.Tags.Contains(tagFilter, StringComparer.OrdinalIgnoreCase)) continue;
-                    }
-                    filteredNotes.Add(note);
-                    continue;
-                }
-                // ファイル I/O は Notes のロック外で行い、検索中に保存処理を止めない。
-                MemoStorage.EnsureNoteLoaded(note);
-                if (!note.Title.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                    !note.Content.Contains(query, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (!string.IsNullOrEmpty(tagFilter))
-                {
-                    if (tagFilter == "Untagged" && note.Tags.Count > 0) continue;
-                    if (tagFilter != "Untagged" && !note.Tags.Contains(tagFilter, StringComparer.OrdinalIgnoreCase)) continue;
-                }
-
-                filteredNotes.Add(note);
-            }
-
-            return filteredNotes;
+                if (tagFilter == "Untagged" && note.Tags.Count != 0) return false;
+                if (tagFilter.Length != 0 && tagFilter != "Untagged" &&
+                    !note.Tags.Contains(tagFilter, StringComparer.OrdinalIgnoreCase)) return false;
+                return matches == null || note.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    (note == MemoStorage.CurrentNote ? note.Content.Contains(query, StringComparison.OrdinalIgnoreCase) : matches.Contains(note.Id));
+            });
         }
 
         private NoteItemViewModel CreateNoteItemViewModel(NoteData note)
@@ -517,22 +400,34 @@ namespace sumi
             return new NoteItemViewModel(note.Id, note.Title, subtitle, note.IsPinned, isCurrent, isHighlighted);
         }
 
-        private void PopulateNoteListSections(
+        private async Task<bool> PopulateNoteListSections(
             string filter,
             string tagFilter,
-            ItemsControl? recentListView,
-            ItemsControl? pinnedListView,
-            ItemsControl? notesListView,
+            ItemsRepeater? recentListView,
+            ItemsRepeater? pinnedListView,
+            ItemsRepeater? notesListView,
             FrameworkElement? recentSection,
             FrameworkElement? pinnedSection,
             FrameworkElement? notesSection)
         {
-            var query = filter.Trim();
+            if (notesListView == null) return false;
+            if (_noteSearches.Remove(notesListView, out var previous)) previous.Cancel();
+            using var search = new CancellationTokenSource();
+            _noteSearches[notesListView] = search;
+            List<NoteData> filteredNotes;
+            try
+            {
+                filteredNotes = await GetFilteredNotesAsync(filter, tagFilter, search.Token);
+                if (search.IsCancellationRequested || _disposedValue) return false;
+            }
+            catch (OperationCanceledException) { return false; }
+            finally
+            {
+                if (_noteSearches.GetValueOrDefault(notesListView) == search) _noteSearches.Remove(notesListView);
+            }
             var pinnedVMs = new List<NoteItemViewModel>();
             var normalVMs = new List<NoteItemViewModel>();
             var recentVMs = new List<NoteItemViewModel>();
-
-            List<NoteData> filteredNotes = GetFilteredNotes(query, tagFilter);
 
             // Pinned/Notes 用に作成日時（Id）の数値降順でソート（順番が変わらないようにするため）
             filteredNotes.Sort(CompareNotesByIdDescending);
@@ -564,11 +459,12 @@ namespace sumi
             if (recentSection != null) recentSection.Visibility = (recentVMs.Count > 0 && MemoStorage.RecentNotesCount > 0) ? Visibility.Visible : Visibility.Collapsed;
             if (pinnedSection != null) pinnedSection.Visibility = pinnedVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (notesSection != null) notesSection.Visibility = normalVMs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            return true;
         }
 
-        private void PopulateNotesList(string filter = "")
+        private Task<bool> PopulateNotesList(string filter = "")
         {
-            PopulateNoteListSections(
+            return PopulateNoteListSections(
                 filter,
                 "",
                 RecentListView,
@@ -579,9 +475,9 @@ namespace sumi
                 NotesSection);
         }
 
-        private void PopulateSidebarNotesList(string filter = "")
+        private Task<bool> PopulateSidebarNotesList(string filter = "")
         {
-            PopulateNoteListSections(
+            return PopulateNoteListSections(
                 filter,
                 _activeLeftTagFilter,
                 SidebarRecentListView,
@@ -592,9 +488,9 @@ namespace sumi
                 SidebarNotesSection);
         }
 
-        private void PopulateRightSidebarNotesList(string filter = "")
+        private Task<bool> PopulateRightSidebarNotesList(string filter = "")
         {
-            PopulateNoteListSections(
+            return PopulateNoteListSections(
                 filter,
                 _activeRightTagFilter,
                 RightSidebarRecentListView,
@@ -612,11 +508,11 @@ namespace sumi
             {
                 PopulateNotesList(NoteSearchBox?.Text ?? "");
             }
-            if (_currentSidebarView == SidebarView.Notes && (SidebarSplitView?.IsPaneOpen == true || MemoStorage.IsSidebarPinned))
+            if (_currentSidebarView == SidebarView.Notes && SidebarSplitView?.IsPaneOpen == true)
             {
                 PopulateSidebarNotesList(SidebarNoteSearchBox?.Text ?? "");
             }
-            if (_currentRightSidebarView == SidebarView.Notes && (RightSidebarSplitView?.IsPaneOpen == true || MemoStorage.IsRightSidebarPinned))
+            if (_currentRightSidebarView == SidebarView.Notes && RightSidebarSplitView?.IsPaneOpen == true)
             {
                 PopulateRightSidebarNotesList(RightSidebarNoteSearchBox?.Text ?? "");
             }
@@ -634,12 +530,14 @@ namespace sumi
             PopulateRightSidebarNotesList(RightSidebarNoteSearchBox?.Text ?? string.Empty);
         }
 
-        private void RightSidebarNoteSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        private async void RightSidebarNoteSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 _rightSidebarNoteSearchTimer.Stop();
-                PopulateRightSidebarNotesList(RightSidebarNoteSearchBox.Text);
+                e.Handled = true;
+                string query = RightSidebarNoteSearchBox.Text;
+                if (!await PopulateRightSidebarNotesList(query) || RightSidebarNoteSearchBox.Text != query || !RightSidebarSplitView.IsPaneOpen) return;
                 var pinnedVMs = RightSidebarPinnedListView.ItemsSource as List<NoteItemViewModel>;
                 if (pinnedVMs != null && pinnedVMs.Count > 0)
                 {
@@ -688,14 +586,13 @@ namespace sumi
             return $"{localTime:M月d日}";
         }
 
-        private void UpdateNoteListItemsSource(ItemsControl? listControl, List<NoteItemViewModel> items)
+        private void UpdateNoteListItemsSource(ItemsRepeater? listControl, List<NoteItemViewModel> items)
         {
             if (listControl == null) return;
 
             var currentList = listControl.ItemsSource as IList<NoteItemViewModel>;
             if (!AreNoteListsEqual(currentList, items))
             {
-                listControl.ItemsSource = null;
                 listControl.ItemsSource = items;
             }
         }
@@ -733,11 +630,7 @@ namespace sumi
         private void NewButton_Click(object sender, RoutedEventArgs e)
         {
             // 1. 現在表示中のメモが空の場合は、新しく作成せずそのままフォーカスする
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes)
-            {
-                currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId);
-            }
+            var currentNote = MemoStorage.CurrentNote;
 
             if (currentNote != null && string.IsNullOrWhiteSpace(currentNote.Content))
             {
@@ -746,17 +639,11 @@ namespace sumi
             }
 
             // 2. 既存のメモの中に中身が空のメモがある場合は、新規作成せずにそのメモを表示する
-            NoteData? emptyNote = null;
-            lock (MemoStorage.Notes)
+            string? emptyId = MemoStorage.FindOtherBlankNote();
+            if (emptyId != null)
             {
-                // ロード完了かつ内容が空のメモを検索
-                emptyNote = MemoStorage.Notes.Find(n => n.Id != MemoStorage.CurrentNoteId && n.Title != "Loading..." && string.IsNullOrWhiteSpace(n.Content));
-            }
-
-            if (emptyNote != null)
-            {
-                SwitchToNote(emptyNote.Id, updateLastOpened: true);
-                _highlightedNoteId = emptyNote.Id;
+                SwitchToNote(emptyId);
+                _highlightedNoteId = emptyId;
                 _highlightTimer.Stop();
                 _highlightTimer.Start();
                 RefreshAllNotesLists();
@@ -785,32 +672,14 @@ namespace sumi
                 }
             }
 
-            var newNote = MemoStorage.CreateNewNote();
-            
-            MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-            _isRestoring = true;
-            MemoTextBox.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, string.Empty);
-            ApplyGlobalThemeToEditor(preserveFormatting: false, isPlainText: true);
-
-            TitleTextBlock.Text = newNote.Title;
-            UpdateCharCount(0);
-            UpdateHeaderTags(); // 新規メモにはタグがないためヘッダーのタグ表示をクリア
-
-            if (PlaceholderTextBlock != null)
-            {
-                PlaceholderTextBlock.Visibility = Visibility.Visible;
-            }
-
-            this.DispatcherQueue.TryEnqueue(
-                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                () =>
-                {
-                    MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-                    MemoTextBox.TextChanged += MemoTextBox_TextChanged;
-                    _isRestoring = false;
-                    UpdateFormatButtonStates();
-                    MemoTextBox.Focus(FocusState.Programmatic);
-                });
+            _scheduler.Cancel();
+            MemoStorage.CreateNewNote();
+            DisplayDocument(new StoredDocument(string.Empty, string.Empty));
+            QueueSaveSettings();
+            RefreshAllNotesLists();
+            if (SidebarSplitView.IsPaneOpen && _currentSidebarView == SidebarView.Tasks) PopulateCurrentTasks();
+            if (RightSidebarSplitView.IsPaneOpen && _currentRightSidebarView == SidebarView.Tasks) PopulateRightCurrentTasks();
+            MemoTextBox.Focus(FocusState.Programmatic);
         }
 
         public void DeleteCurrentNote()
@@ -843,23 +712,13 @@ namespace sumi
             }
             else
             {
-                var newNote = MemoStorage.CreateNewNote();
-                
-                MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-                MemoTextBox.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, string.Empty);
-                ApplyGlobalThemeToEditor();
-                TitleTextBlock.Text = newNote.Title;
-                UpdateCharCount(0);
-                UpdateHeaderTags(); // 新規メモにはタグがないためヘッダーのタグ表示をクリア
-
-                this.DispatcherQueue.TryEnqueue(
-                    Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-                    () =>
-                    {
-                        MemoTextBox.TextChanged -= MemoTextBox_TextChanged;
-                        MemoTextBox.TextChanged += MemoTextBox_TextChanged;
-                        UpdateFormatButtonStates();
-                    });
+                _scheduler.Cancel();
+                MemoStorage.CreateNewNote();
+                DisplayDocument(new StoredDocument(string.Empty, string.Empty));
+                QueueSaveSettings();
+                RefreshAllNotesLists();
+                if (SidebarSplitView.IsPaneOpen && _currentSidebarView == SidebarView.Tasks) PopulateCurrentTasks();
+                if (RightSidebarSplitView.IsPaneOpen && _currentRightSidebarView == SidebarView.Tasks) PopulateRightCurrentTasks();
             }
 
             MemoTextBox.Focus(FocusState.Programmatic);
@@ -883,15 +742,14 @@ namespace sumi
 
         private void MemoTextBox_TextChanged(object sender, RoutedEventArgs e)
         {
-            if (_isRestoring) return;
+            if (_isRestoring || _isInitializing) return;
 
             // 入力時はプレーンテキストのみを取得し、文字数とタイトルUIだけ更新する
             MemoTextBox.Document.GetText(Microsoft.UI.Text.TextGetOptions.UseLf, out string plainText);
             if (plainText.EndsWith("\r") || plainText.EndsWith("\n")) 
                 plainText = plainText.Substring(0, plainText.Length - 1);
 
-            NoteData? currentNote = null;
-            lock (MemoStorage.Notes) { currentNote = MemoStorage.Notes.Find(n => n.Id == MemoStorage.CurrentNoteId); }
+            var currentNote = MemoStorage.CurrentNote;
 
             // ロード直後の遅延イベント等による不要な _isDirty 化を防ぐため、
             // テキストに変化がない場合は早期リターンする。
@@ -912,12 +770,9 @@ namespace sumi
 
             if (currentNote != null)
             {
-                lock (MemoStorage.Notes)
-                {
-                    currentNote.Content = plainText; // 検索用にキャッシュ
-                    currentNote.Title = MemoStorage.GetTitleFromContent(plainText);
-                    currentNote.CharCount = plainText.Length;
-                }
+                currentNote.Content = plainText;
+                currentNote.Title = MemoStorage.GetTitleFromContent(plainText);
+                currentNote.CharCount = plainText.Length;
                 TitleTextBlock.Text = currentNote.Title; 
             }
             UpdateCharCount(plainText.Length);

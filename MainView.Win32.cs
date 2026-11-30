@@ -10,15 +10,13 @@ using WinRT;
 
 namespace sumi
 {
-    public sealed partial class MainWindow : Window, IDisposable
+    public sealed partial class MainView : UserControl, IDisposable
     {
         private static readonly uint WM_SHOWME = NativeMethods.RegisterWindowMessage("SUMI_SHOW_ME_MESSAGE");
         public string? LastHotKeyError { get; private set; }
 
         private void InitializeTrayAndHotKeys()
         {
-            _hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            
             _subclassProc = new NativeMethods.SUBCLASSPROC(WindowSubclassProc);
             NativeMethods.SetWindowSubclass(_hWnd, _subclassProc, (IntPtr)NativeMethods.SUBCLASS_ID, IntPtr.Zero);
 
@@ -149,7 +147,7 @@ namespace sumi
                         _isQuitting = true;
                         if (OnShutdown())
                         {
-                            Close();
+                            HostWindow.Close();
                         }
                         else
                         {
@@ -267,7 +265,7 @@ namespace sumi
                 _isQuitting = true;
                 if (OnShutdown())
                 {
-                    Close();
+                    HostWindow.Close();
                 }
                 else
                 {

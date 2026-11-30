@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using sumi.Interop;
-using sumi.Services;
 
 namespace sumi
 {
@@ -232,7 +231,8 @@ namespace sumi
                                     if (bool.TryParse(val, out bool ww)) IsWordWrap = ww;
                                     break;
                                 case "AiApiKeyProtected":
-                                    AiApiKey = SecretProtection.Unprotect(val.ToString());
+                                    _protectedApiKey = val.ToString();
+                                    _apiKey = null;
                                     break;
                                 case "AiApiKey":
                                     // Legacy plaintext setting. It is read for migration only;
@@ -269,8 +269,6 @@ namespace sumi
                 // Rewrite the legacy plaintext key immediately so it is not left on disk.
                 SaveSettings();
             }
-
-            LoadAiPrompts();
         }
 
         /// <summary>
@@ -312,7 +310,7 @@ namespace sumi
                 sb.AppendLine($"RecentNotesCount={RecentNotesCount}");
                 sb.AppendLine($"ShowDeleteButton={ShowDeleteButton}");
                 sb.AppendLine($"IsWordWrap={IsWordWrap}");
-                sb.AppendLine($"AiApiKeyProtected={SecretProtection.Protect(AiApiKey)}");
+                sb.AppendLine($"AiApiKeyProtected={_protectedApiKey}");
                 sb.AppendLine($"AiModelName={AiModelName}");
                 sb.AppendLine($"AiTemperature={AiTemperature}");
                 sb.AppendLine($"AiMaxTokens={AiMaxTokens}");

@@ -18,7 +18,7 @@ namespace sumi
 
     public static partial class MemoStorage
     {
-        public static void LoadAiPrompts()
+        private static List<AiPromptItem> LoadAiPrompts()
         {
             try
             {
@@ -29,24 +29,15 @@ namespace sumi
                     var list = JsonSerializer.Deserialize(json, AiPromptJsonContext.Default.ListAiPromptItem);
                     if (list != null)
                     {
-                        AiPrompts = list;
+                        return list;
                     }
-                }
-
-                if (AiPrompts == null || AiPrompts.Count == 0)
-                {
-                    AiPrompts = GetDefaultAiPrompts();
-                    SaveAiPrompts();
                 }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[LoadAiPrompts Error] {ex.Message}");
-                if (AiPrompts == null || AiPrompts.Count == 0)
-                {
-                    AiPrompts = GetDefaultAiPrompts();
-                }
             }
+            return GetDefaultAiPrompts();
         }
 
         public static void SaveAiPrompts()
