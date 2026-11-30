@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -11,13 +13,19 @@ using System.Threading.Tasks;
 
 namespace sumi.Services
 {
+    public enum AiProvider
+    {
+        OpenRouter,
+        OpenAI
+    }
+
     public sealed class AiApiException : Exception
     {
-        public HttpStatusCode StatusCode { get; }
+        public HttpStatusCode? StatusCode { get; }
         public string ErrorDetail { get; }
 
-        public AiApiException(HttpStatusCode statusCode, string errorDetail)
-            : base($"API Error ({statusCode}): {errorDetail}")
+        public AiApiException(string errorDetail, HttpStatusCode? statusCode = null)
+            : base(errorDetail)
         {
             StatusCode = statusCode;
             ErrorDetail = errorDetail;
@@ -37,9 +45,9 @@ namespace sumi.Services
     }
 
     /// <summary>
-    /// AI API リクエスト本文用の型です。
+    /// OpenRouter のチャットリクエスト本文用の型です。
     /// </summary>
-    public class AiRequestBody
+    internal class OpenRouterChatRequest
     {
         [JsonPropertyName("model")]
         public string Model { get; set; } = string.Empty;
@@ -57,13 +65,30 @@ namespace sumi.Services
         public bool Stream { get; set; }
     }
 
+    internal class OpenAiResponseRequest
+    {
+        [JsonPropertyName("model")]
+        public string Model { get; set; } = string.Empty;
+
+        [JsonPropertyName("input")]
+        public List<AiMessage> Input { get; set; } = new();
+
+        [JsonPropertyName("max_output_tokens")]
+        public int MaxOutputTokens { get; set; }
+
+        [JsonPropertyName("stream")]
+        public bool Stream { get; set; }
+
+        [JsonPropertyName("store")]
+        public bool Store { get; set; }
+    }
+
     /// <summary>
     /// AI API リクエスト用の Native AOT JSON コンテキストです。
     /// </summary>
-    [JsonSerializable(typeof(AiRequestBody))]
-    [JsonSerializable(typeof(List<AiMessage>))]
-    [JsonSerializable(typeof(AiMessage))]
-    public partial class AiJsonContext : JsonSerializerContext
+    [JsonSerializable(typeof(OpenRouterChatRequest))]
+    [JsonSerializable(typeof(OpenAiResponseRequest))]
+    internal partial class AiJsonContext : JsonSerializerContext
     {
     }
 
@@ -72,14 +97,88 @@ namespace sumi.Services
     /// </summary>
     public static class AiService
     {
+        internal const int OpenAiMinOutputTokens = 16;
+
         private static readonly HttpClient _httpClient = new()
         {
-            Timeout = System.TimeSpan.FromMinutes(5)
+            Timeout = TimeSpan.FromMinutes(5)
         };
 
-        public static HttpClient HttpClient => _httpClient;
+        public static async Task<string[]> ListModelsAsync(
+            AiProvider provider, string apiKey, CancellationToken cancellationToken)
+        {
+            string path = provider == AiProvider.OpenAI ? "/models" : "/models/user";
+            using var request = CreateRequest(provider, HttpMethod.Get, path, apiKey);
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            await EnsureSuccessAsync(response, cancellationToken);
 
-        public static async Task StreamChatCompletionAsync(
+            using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            return ReadModelIds(doc.RootElement, provider);
+        }
+
+        private static string[] ReadModelIds(JsonElement payload, AiProvider provider)
+        {
+            var data = GetProperty(payload, "data");
+            if (data.ValueKind != JsonValueKind.Array)
+            {
+                throw new JsonException("モデル一覧の形式が無効です。");
+            }
+
+            var models = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var model in data.EnumerateArray())
+            {
+                string? id = GetString(model, "id");
+                if (string.IsNullOrWhiteSpace(id)) continue;
+
+                bool supportsText = provider == AiProvider.OpenAI ? IsOpenAiTextModel(id) : IsOpenRouterTextModel(model);
+                if (!supportsText) continue;
+
+                var created = GetProperty(model, "created");
+                long timestamp = created.ValueKind == JsonValueKind.Number && created.TryGetInt64(out long seconds) ? seconds : 0;
+                if (!models.TryGetValue(id, out long previous) || timestamp > previous)
+                {
+                    models[id] = timestamp;
+                }
+            }
+
+            return models.OrderByDescending(model => model.Value)
+                .ThenBy(model => model.Key, StringComparer.Ordinal)
+                .Select(model => model.Key)
+                .ToArray();
+        }
+
+        private static bool IsOpenAiTextModel(string modelId)
+        {
+            // OpenAI の一覧には対応エンドポイントが含まれないため、専用モデルを ID で除外する。
+            string baseModel = modelId.StartsWith("ft:", StringComparison.Ordinal) ? modelId.Split(':', 3)[1] : modelId;
+            return baseModel is not ("babbage-002" or "davinci-002" or "o1-pro")
+                && !baseModel.StartsWith("o1-pro-", StringComparison.Ordinal)
+                && !baseModel.Contains("-deep-research", StringComparison.Ordinal)
+                && !baseModel.StartsWith("computer-use-", StringComparison.Ordinal)
+                && !baseModel.StartsWith("dall-e-", StringComparison.Ordinal)
+                && !baseModel.StartsWith("sora-", StringComparison.Ordinal)
+                && !baseModel.Split('-').Any(part => part is "audio" or "embedding" or "image" or "instruct"
+                    or "moderation" or "realtime" or "search" or "transcribe" or "tts" or "whisper");
+        }
+
+        private static bool IsOpenRouterTextModel(JsonElement model)
+        {
+            var architecture = GetProperty(model, "architecture");
+            return IncludesIfListed(model, "endpoints", "/api/v1/chat/completions")
+                && IncludesIfListed(architecture, "input_modalities", "text")
+                && IncludesIfListed(architecture, "output_modalities", "text");
+        }
+
+        private static bool IncludesIfListed(JsonElement element, string property, string expected)
+        {
+            var values = GetProperty(element, property);
+            return values.ValueKind != JsonValueKind.Array
+                || values.EnumerateArray().Any(value => value.ValueKind == JsonValueKind.String && value.GetString() == expected);
+        }
+
+        public static async Task StreamTextAsync(
+            AiProvider provider,
             string apiKey,
             string model,
             List<AiMessage> messages,
@@ -88,65 +187,172 @@ namespace sumi.Services
             Action<string> onDelta,
             CancellationToken cancellationToken)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai/api/v1/chat/completions");
-            request.Headers.Add("Authorization", $"Bearer {apiKey}");
-            request.Headers.Add("HTTP-Referer", "https://github.com/haitodo/sumi");
-            request.Headers.Add("X-Title", "sumi");
-
-            // Native AOT対応: 匿名型の代わりに具体的な型 + ソースジェネレーターコンテキストを使用
-            var requestBody = new AiRequestBody
-            {
-                Model = model,
-                Messages = new List<AiMessage>(messages),
-                Temperature = temperature,
-                MaxTokens = maxTokens,
-                Stream = true
-            };
-
-            string jsonBody = JsonSerializer.Serialize(requestBody, AiJsonContext.Default.AiRequestBody);
-            request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-
+            using var request = CreateCompletionRequest(provider, apiKey, model, messages, temperature, maxTokens);
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            await EnsureSuccessAsync(response, cancellationToken);
+
+            using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            await ReadCompletionAsync(stream, provider, onDelta, cancellationToken);
+        }
+
+        private static HttpRequestMessage CreateCompletionRequest(
+            AiProvider provider, string apiKey, string model, List<AiMessage> messages, double temperature, int maxTokens)
+        {
+            string path;
+            string jsonBody;
+            if (provider == AiProvider.OpenAI)
+            {
+                path = "/responses";
+                // Temperature を受け付けないモデルにも同じリクエスト形式で対応する。
+                var body = new OpenAiResponseRequest
+                {
+                    Model = model,
+                    Input = messages,
+                    MaxOutputTokens = Math.Max(OpenAiMinOutputTokens, maxTokens),
+                    Stream = true,
+                    Store = false
+                };
+                jsonBody = JsonSerializer.Serialize(body, AiJsonContext.Default.OpenAiResponseRequest);
+            }
+            else
+            {
+                path = "/chat/completions";
+                var body = new OpenRouterChatRequest
+                {
+                    Model = model,
+                    Messages = messages,
+                    Temperature = temperature,
+                    MaxTokens = maxTokens,
+                    Stream = true
+                };
+                jsonBody = JsonSerializer.Serialize(body, AiJsonContext.Default.OpenRouterChatRequest);
+            }
+
+            var request = CreateRequest(provider, HttpMethod.Post, path, apiKey);
+            request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+            return request;
+        }
+
+        private static HttpRequestMessage CreateRequest(AiProvider provider, HttpMethod method, string path, string apiKey)
+        {
+            string baseUrl = provider == AiProvider.OpenAI ? "https://api.openai.com/v1" : "https://openrouter.ai/api/v1";
+            var request = new HttpRequestMessage(method, baseUrl + path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            if (provider == AiProvider.OpenRouter)
+            {
+                request.Headers.Add("HTTP-Referer", "https://github.com/haitodo/sumi");
+                request.Headers.Add("X-Title", "sumi");
+            }
+            return request;
+        }
+
+        private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+        {
             if (!response.IsSuccessStatusCode)
             {
                 string errorDetail = await response.Content.ReadAsStringAsync(cancellationToken);
-                throw new AiApiException(response.StatusCode, errorDetail);
+                throw new AiApiException(errorDetail, response.StatusCode);
             }
+        }
 
-            using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
+        private static async Task ReadCompletionAsync(
+            Stream stream, AiProvider provider, Action<string> onDelta, CancellationToken cancellationToken)
+        {
+            using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+            bool receivedText = false;
 
             string? line;
             while ((line = await reader.ReadLineAsync(cancellationToken)) != null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!line.StartsWith("data: ", StringComparison.Ordinal)) continue;
+                if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
 
-                string data = line.Substring(6).Trim();
+                string data = line[5..].Trim();
                 if (data == "[DONE]") break;
+                if (data.Length == 0) continue;
 
-                try
+                using var doc = ParseStreamData(data, provider);
+                if (doc == null) continue;
+
+                var payload = doc.RootElement;
+                string? delta;
+                if (provider == AiProvider.OpenAI)
                 {
-                    using var doc = JsonDocument.Parse(data);
-                    if (doc.RootElement.TryGetProperty("choices", out var choices) && choices.GetArrayLength() > 0)
+                    string? eventType = GetString(payload, "type");
+                    if (eventType == "response.completed")
                     {
-                        var choice = choices[0];
-                        if (choice.TryGetProperty("delta", out var delta) &&
-                            delta.TryGetProperty("content", out var contentProp))
+                        if (!receivedText)
                         {
-                            string content = contentProp.GetString() ?? string.Empty;
-                            if (!string.IsNullOrEmpty(content))
-                            {
-                                onDelta(content);
-                            }
+                            throw new AiApiException("OpenAI からテキストの応答が返されませんでした。");
                         }
+                        return;
                     }
+                    delta = ReadOpenAiDelta(payload, eventType);
                 }
-                catch
+                else
                 {
-                    // 不完全なSSEチャンクJSONは無視して継続
+                    var choices = GetProperty(payload, "choices");
+                    delta = choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
+                        ? GetString(GetProperty(choices[0], "delta"), "content")
+                        : null;
                 }
+
+                if (string.IsNullOrEmpty(delta)) continue;
+                onDelta(delta);
+                receivedText = true;
             }
+
+            if (provider == AiProvider.OpenAI)
+            {
+                throw new AiApiException("OpenAI の応答が完了する前に接続が終了しました。");
+            }
+        }
+
+        private static JsonDocument? ParseStreamData(string data, AiProvider provider)
+        {
+            try
+            {
+                return JsonDocument.Parse(data);
+            }
+            catch (JsonException) when (provider == AiProvider.OpenRouter)
+            {
+                // OpenRouter の不完全なチャンクは無視して次のイベントを読む。
+                return null;
+            }
+        }
+
+        private static string? ReadOpenAiDelta(JsonElement payload, string? eventType)
+        {
+            var response = GetProperty(payload, "response");
+            switch (eventType)
+            {
+                case "response.output_text.delta":
+                    return GetString(payload, "delta");
+                case "response.incomplete":
+                    string? reason = GetString(GetProperty(response, "incomplete_details"), "reason");
+                    throw new AiApiException(reason == "max_output_tokens"
+                        ? "OpenAI の応答がトークン上限に達しました。設定の Max Tokens を増やして再実行してください。"
+                        : "OpenAI の応答が途中で終了しました。");
+                case "response.failed":
+                    throw new AiApiException(GetString(GetProperty(response, "error"), "message") ?? "OpenAI の生成に失敗しました。");
+                case "response.refusal.done":
+                    throw new AiApiException(GetString(payload, "refusal") ?? "OpenAI はこのリクエストに応答できませんでした。");
+                case "error":
+                    throw new AiApiException(GetString(payload, "message") ?? "OpenAI の生成に失敗しました。");
+                default:
+                    return null;
+            }
+        }
+
+        private static JsonElement GetProperty(JsonElement element, string name)
+        {
+            return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
+        }
+
+        private static string? GetString(JsonElement element, string name)
+        {
+            var value = GetProperty(element, name);
+            return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         }
     }
 }

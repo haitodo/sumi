@@ -6,8 +6,15 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using System;
+using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using sumi.Interop;
+using sumi.Services;
 using Windows.Graphics;
 
 namespace sumi
@@ -16,6 +23,9 @@ namespace sumi
     {
         private bool _isInitializingSettings = false;
         private bool _isOwnerSet = false;
+        private bool _isClosing;
+        private bool _isUpdatingAiModels;
+        private CancellationTokenSource? _aiModelRefresh;
 
         public SettingsWindow()
         {
@@ -166,11 +176,10 @@ namespace sumi
                 LaunchHotKeyButton.Content = string.IsNullOrEmpty(MemoStorage.LaunchHotKey) ? "None" : MemoStorage.LaunchHotKey;
 
                 // AI
-                AiApiKeyBox.Password = MemoStorage.AiApiKey;
-                AiModelNameBox.Text = MemoStorage.AiModelName;
+                AiProviderComboBox.SelectedIndex = MemoStorage.ActiveAiProvider == AiProvider.OpenAI ? 1 : 0;
+                UpdateAiProviderControls();
                 AiTemperatureSlider.Value = MemoStorage.AiTemperature;
                 AiTemperatureValueText.Text = MemoStorage.AiTemperature.ToString("0.0");
-                AiMaxTokensBox.Text = MemoStorage.AiMaxTokens.ToString();
                 AiSystemPromptBox.Text = MemoStorage.AiSystemPrompt;
 
                 RefreshAiPromptsListUI();
@@ -182,12 +191,14 @@ namespace sumi
         }
 
         #region Navigation
-        private void NavButton_Click(object sender, RoutedEventArgs e)
+        private async void NavButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn)
             {
                 string category = btn.Name.Replace("Nav", "").Replace("Button", "");
+                bool openingAiSettings = category == "Ai" && AiSettingsPanel.Visibility != Visibility.Visible;
                 UpdateNavSelection(category);
+                if (openingAiSettings) await RefreshAiModelsAsync();
             }
         }
 
@@ -653,20 +664,144 @@ namespace sumi
         #endregion
 
         #region AI Settings Event Handlers
-        private void AiApiKeyBox_LostFocus(object sender, RoutedEventArgs e)
+        private void UpdateAiProviderControls()
         {
-            if (MemoStorage.AiApiKey != AiApiKeyBox.Password)
+            var provider = MemoStorage.ActiveAiProvider;
+            bool isOpenAi = provider == AiProvider.OpenAI;
+            AiApiKeyBox.Password = MemoStorage.AiApiKey;
+            AiDataDisclosureText.Text = $"AI機能の実行時に、対象の本文と指示が {provider} へ送信されます。機密情報は送信前に確認してください。";
+            AiTemperatureCard.Visibility = isOpenAi ? Visibility.Collapsed : Visibility.Visible;
+            AiMaxTokensDescription.Text = isOpenAi ? "推論トークンを含む生成トークン数の上限です。" : "応答の最大トークン数を設定します。";
+            AiMaxTokensBox.Text = DisplayedAiMaxTokens.ToString();
+            SetAiModelChoices([]);
+        }
+
+        private async void AiProviderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitializingSettings || _isClosing || AiProviderComboBox.SelectedIndex < 0) return;
+            var provider = AiProviderComboBox.SelectedIndex == 1 ? AiProvider.OpenAI : AiProvider.OpenRouter;
+            if (MemoStorage.ActiveAiProvider == provider) return;
+
+            SaveAiApiKey();
+            SaveAiMaxTokens();
+            MemoStorage.ActiveAiProvider = provider;
+            UpdateAiProviderControls();
+            MainView.Instance?.QueueSaveSettings();
+            await RefreshAiModelsAsync();
+        }
+
+        private bool SaveAiApiKey()
+        {
+            string apiKey = AiApiKeyBox.Password.Trim();
+            if (MemoStorage.AiApiKey == apiKey) return false;
+
+            MemoStorage.AiApiKey = apiKey;
+            return true;
+        }
+
+        private async void AiApiKeyBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializingSettings || _isClosing || !SaveAiApiKey()) return;
+
+            MainView.Instance?.QueueSaveSettings();
+            SetAiModelChoices([]);
+            await RefreshAiModelsAsync();
+        }
+
+        private async void AiRefreshModels_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isClosing) return;
+            if (SaveAiApiKey())
             {
-                MemoStorage.AiApiKey = AiApiKeyBox.Password;
                 MainView.Instance?.QueueSaveSettings();
+                SetAiModelChoices([]);
+            }
+            await RefreshAiModelsAsync();
+        }
+
+        private async Task RefreshAiModelsAsync()
+        {
+            CancelAiModelRefresh();
+            string apiKey = MemoStorage.AiApiKey;
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                SetAiModelsStatus("APIキーを入力し、「一覧を更新」を押してください。");
+                return;
+            }
+
+            using var refresh = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            _aiModelRefresh = refresh;
+            SetAiModelsStatus("モデル一覧を取得しています…");
+            try
+            {
+                string[] models = await AiService.ListModelsAsync(MemoStorage.ActiveAiProvider, apiKey, refresh.Token);
+                if (_aiModelRefresh != refresh) return;
+
+                SetAiModelChoices(models);
+                SetAiModelsStatus(models.Length == 0 ? "利用できるモデルが見つかりませんでした。" : string.Empty);
+            }
+            catch (Exception ex) when (ex is AiApiException or HttpRequestException or IOException or JsonException or FormatException or OperationCanceledException)
+            {
+                if (_aiModelRefresh != refresh) return;
+
+                SetAiModelsStatus(ex switch
+                {
+                    AiApiException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } =>
+                        "モデル一覧を取得できませんでした。APIキーとアクセス権限を確認してください。",
+                    OperationCanceledException => "モデル一覧の取得がタイムアウトしました。一覧を更新してください。",
+                    _ => "モデル一覧を取得できませんでした。しばらくしてから一覧を更新してください。"
+                });
+            }
+            finally
+            {
+                if (_aiModelRefresh == refresh) _aiModelRefresh = null;
             }
         }
 
-        private void AiModelNameBox_LostFocus(object sender, RoutedEventArgs e)
+        private void CancelAiModelRefresh()
         {
-            if (MemoStorage.AiModelName != AiModelNameBox.Text)
+            var pending = _aiModelRefresh;
+            _aiModelRefresh = null;
+            pending?.Cancel();
+        }
+
+        private void SetAiModelChoices(string[] models)
+        {
+            // 一覧が未取得の場合や、一覧にない保存済みモデルでも現在の選択を表示する。
+            string current = MemoStorage.AiModelName;
+            int selectedIndex = Array.IndexOf(models, current);
+            string[] choices = models;
+            if (selectedIndex < 0 && !string.IsNullOrWhiteSpace(current))
             {
-                MemoStorage.AiModelName = AiModelNameBox.Text;
+                choices = [current, .. models];
+                selectedIndex = 0;
+            }
+
+            _isUpdatingAiModels = true;
+            try
+            {
+                AiModelComboBox.ItemsSource = choices;
+                AiModelComboBox.SelectedIndex = selectedIndex;
+                AiModelComboBox.IsEnabled = models.Length > 0;
+            }
+            finally
+            {
+                _isUpdatingAiModels = false;
+            }
+        }
+
+        private void SetAiModelsStatus(string message)
+        {
+            AiModelsStatusText.Text = message;
+            AiModelsStatusText.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void AiModelComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitializingSettings || _isClosing || _isUpdatingAiModels) return;
+            if (AiModelComboBox.SelectedItem is string model && MemoStorage.AiModelName != model)
+            {
+                MemoStorage.AiModelName = model;
                 MainView.Instance?.QueueSaveSettings();
             }
         }
@@ -683,22 +818,27 @@ namespace sumi
             MainView.Instance?.QueueSaveSettings();
         }
 
+        private static int MinimumAiMaxTokens => MemoStorage.ActiveAiProvider == AiProvider.OpenAI ? AiService.OpenAiMinOutputTokens : 1;
+        private static int DisplayedAiMaxTokens => Math.Max(MemoStorage.AiMaxTokens, MinimumAiMaxTokens);
+
+        private bool SaveAiMaxTokens()
+        {
+            if (!int.TryParse(AiMaxTokensBox.Text, out int tokens)) return false;
+            int clamped = Math.Clamp(tokens, MinimumAiMaxTokens, 32768);
+            if (clamped == DisplayedAiMaxTokens) return false;
+
+            MemoStorage.AiMaxTokens = clamped;
+            return true;
+        }
+
         private void AiMaxTokensBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            if (int.TryParse(AiMaxTokensBox.Text, out int tokens))
+            if (_isInitializingSettings || _isClosing) return;
+            if (SaveAiMaxTokens())
             {
-                int clamped = Math.Clamp(tokens, 1, 32768);
-                if (MemoStorage.AiMaxTokens != clamped)
-                {
-                    MemoStorage.AiMaxTokens = clamped;
-                    MainView.Instance?.QueueSaveSettings();
-                }
-                AiMaxTokensBox.Text = clamped.ToString();
+                MainView.Instance?.QueueSaveSettings();
             }
-            else
-            {
-                AiMaxTokensBox.Text = MemoStorage.AiMaxTokens.ToString();
-            }
+            AiMaxTokensBox.Text = DisplayedAiMaxTokens.ToString();
         }
 
         private void AiSystemPromptBox_LostFocus(object sender, RoutedEventArgs e)
@@ -712,27 +852,11 @@ namespace sumi
 
         private void SettingsWindow_Closed(object sender, WindowEventArgs args)
         {
-            bool changed = false;
+            _isClosing = true;
+            CancelAiModelRefresh();
 
-            if (AiApiKeyBox != null && MemoStorage.AiApiKey != AiApiKeyBox.Password)
-            {
-                MemoStorage.AiApiKey = AiApiKeyBox.Password;
-                changed = true;
-            }
-            if (AiModelNameBox != null && MemoStorage.AiModelName != AiModelNameBox.Text)
-            {
-                MemoStorage.AiModelName = AiModelNameBox.Text;
-                changed = true;
-            }
-            if (AiMaxTokensBox != null && int.TryParse(AiMaxTokensBox.Text, out int tokens))
-            {
-                int clamped = Math.Clamp(tokens, 1, 32768);
-                if (MemoStorage.AiMaxTokens != clamped)
-                {
-                    MemoStorage.AiMaxTokens = clamped;
-                    changed = true;
-                }
-            }
+            bool changed = SaveAiApiKey();
+            changed |= SaveAiMaxTokens();
             if (AiSystemPromptBox != null && MemoStorage.AiSystemPrompt != AiSystemPromptBox.Text)
             {
                 MemoStorage.AiSystemPrompt = AiSystemPromptBox.Text;

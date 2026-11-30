@@ -54,23 +54,54 @@ namespace sumi
         public static bool IsWordWrap { get; set; } = true;
 
         // AI Settings
-        private static string _protectedApiKey = string.Empty;
-        private static string? _apiKey;
+        private static readonly AiProviderSettings OpenRouterSettings = new() { ModelName = "openai/gpt-4o-mini" };
+        private static readonly AiProviderSettings OpenAiSettings = new();
+        public static AiProvider ActiveAiProvider { get; set; } = AiProvider.OpenRouter;
+        private static AiProviderSettings ActiveAiSettings => ActiveAiProvider == AiProvider.OpenAI ? OpenAiSettings : OpenRouterSettings;
+
         public static string AiApiKey
         {
-            get => _apiKey ??= SecretProtection.Unprotect(_protectedApiKey);
-            set
-            {
-                _protectedApiKey = SecretProtection.Protect(value);
-                _apiKey = value;
-            }
+            get => ActiveAiSettings.ApiKey;
+            set => ActiveAiSettings.ApiKey = value;
         }
-        public static string AiModelName { get; set; } = "openai/gpt-4o-mini";
+        public static string AiModelName
+        {
+            get => ActiveAiSettings.ModelName;
+            set => ActiveAiSettings.ModelName = value;
+        }
         public static double AiTemperature { get; set; } = 0.7;
         public static int AiMaxTokens { get; set; } = 2000;
         public static string AiSystemPrompt { get; set; } = "あなたは優秀な文章推敲アシスタントです。";
         private static List<AiPromptItem>? _aiPrompts;
         public static List<AiPromptItem> AiPrompts => _aiPrompts ??= LoadAiPrompts();
+
+        private sealed class AiProviderSettings
+        {
+            private string _protectedApiKey = string.Empty;
+            private string? _apiKey;
+
+            public string ProtectedApiKey
+            {
+                get => _protectedApiKey;
+                set
+                {
+                    _protectedApiKey = value;
+                    _apiKey = null;
+                }
+            }
+
+            public string ApiKey
+            {
+                get => _apiKey ??= SecretProtection.Unprotect(_protectedApiKey);
+                set
+                {
+                    _protectedApiKey = SecretProtection.Protect(value);
+                    _apiKey = value;
+                }
+            }
+
+            public string ModelName { get; set; } = string.Empty;
+        }
 
         static MemoStorage()
         {

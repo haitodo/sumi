@@ -14,6 +14,27 @@ namespace sumi
         private const int MaxAiInputCharacters = 20000;
         private bool _isRewriteWholeDocument = false;
 
+        private static string? GetAiConfigurationError()
+        {
+            var provider = MemoStorage.ActiveAiProvider;
+            if (string.IsNullOrWhiteSpace(MemoStorage.AiApiKey))
+            {
+                return $"【設定エラー】設定画面の「AI」で {provider} のAPIキーを入力してください。";
+            }
+            if (string.IsNullOrWhiteSpace(MemoStorage.AiModelName))
+            {
+                return $"【設定エラー】設定画面の「AI」で {provider} のモデルを選択してください。";
+            }
+            return null;
+        }
+
+        private static string FormatAiApiError(AiApiException error)
+        {
+            return error.StatusCode is { } statusCode
+                ? $"【APIエラー (ステータス: {statusCode})】\n{error.ErrorDetail}"
+                : $"【APIエラー】\n{error.ErrorDetail}";
+        }
+
         private string GetEditorPlainText()
         {
             if (MemoTextBox == null) return string.Empty;
@@ -125,19 +146,6 @@ namespace sumi
         private void StartAiRewrite(string promptText, string promptName)
         {
             FindName(nameof(AiRewriteDialogOverlay));
-            if (string.IsNullOrWhiteSpace(MemoStorage.AiApiKey))
-            {
-                AiRewriteDialogStatusText.Text = "エラー";
-                AiRewriteResultTextBox.Text = "【設定エラー】APIキーが設定されていません。\n設定画面の「AI」タブで OpenRouter の API Key を入力してください。";
-                AiRewriteDialogOverlay.Visibility = Visibility.Visible;
-                AiRewriteStopButton.Visibility = Visibility.Collapsed;
-                AiRewriteReplaceButton.IsEnabled = false;
-                AiRewriteAppendButton.IsEnabled = false;
-                AiRewriteCopyButton.IsEnabled = false;
-                AiRewriteAdjustButton.IsEnabled = false;
-                AiRewriteRegenButton.IsEnabled = false;
-                return;
-            }
 
             string selectedText = MemoTextBox.Document.Selection.Text;
             bool hasSelection = !string.IsNullOrEmpty(selectedText);
@@ -187,20 +195,30 @@ namespace sumi
         private async void ExecuteAiCompletionsRequest()
         {
             _aiRewriteCts?.Cancel();
-            _aiRewriteCts = new CancellationTokenSource();
-            var token = _aiRewriteCts.Token;
 
-            AiRewriteStopButton.Visibility = Visibility.Visible;
             AiRewriteReplaceButton.IsEnabled = false;
             AiRewriteAppendButton.IsEnabled = false;
             AiRewriteCopyButton.IsEnabled = false;
             AiRewriteAdjustButton.IsEnabled = false;
             AiRewriteRegenButton.IsEnabled = false;
 
+            if (GetAiConfigurationError() is string configurationError)
+            {
+                AiRewriteDialogStatusText.Text = "エラー";
+                AiRewriteResultTextBox.Text = configurationError;
+                AiRewriteStopButton.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _aiRewriteCts = new CancellationTokenSource();
+            var token = _aiRewriteCts.Token;
+            AiRewriteStopButton.Visibility = Visibility.Visible;
+
             try
             {
                 bool isFirstChunk = true;
-                await AiService.StreamChatCompletionAsync(
+                await AiService.StreamTextAsync(
+                    MemoStorage.ActiveAiProvider,
                     MemoStorage.AiApiKey,
                     MemoStorage.AiModelName,
                     _aiRewriteChatHistory,
@@ -237,7 +255,7 @@ namespace sumi
             {
                 this.DispatcherQueue.TryEnqueue(() =>
                 {
-                    AiRewriteResultTextBox.Text = $"【APIエラー (ステータス: {ex.StatusCode})】\n{ex.ErrorDetail}";
+                    AiRewriteResultTextBox.Text = FormatAiApiError(ex);
                     AiRewriteStopButton.Visibility = Visibility.Collapsed;
                     AiRewriteReplaceButton.IsEnabled = false;
                     AiRewriteAppendButton.IsEnabled = false;
@@ -419,10 +437,10 @@ namespace sumi
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(MemoStorage.AiApiKey))
+            if (GetAiConfigurationError() is string configurationError)
             {
                 AiRunDialogStatusText.Text = "エラー";
-                AiRunResultTextBox.Text = "【設定エラー】APIキーが設定されていません。\n設定画面の「AI」タブで OpenRouter の API Key を入力してください。";
+                AiRunResultTextBox.Text = configurationError;
                 AiRunReplaceButton.IsEnabled = false;
                 AiRunAppendButton.IsEnabled = false;
                 AiRunCopyButton.IsEnabled = false;
@@ -472,7 +490,8 @@ namespace sumi
             try
             {
                 bool isFirstChunk = true;
-                await AiService.StreamChatCompletionAsync(
+                await AiService.StreamTextAsync(
+                    MemoStorage.ActiveAiProvider,
                     MemoStorage.AiApiKey,
                     MemoStorage.AiModelName,
                     _aiRunChatHistory,
@@ -505,7 +524,7 @@ namespace sumi
             {
                 this.DispatcherQueue.TryEnqueue(() =>
                 {
-                    AiRunResultTextBox.Text = $"【APIエラー (ステータス: {ex.StatusCode})】\n{ex.ErrorDetail}";
+                    AiRunResultTextBox.Text = FormatAiApiError(ex);
                     AiRunStopButton.Visibility = Visibility.Collapsed;
                     AiRunReplaceButton.IsEnabled = false;
                     AiRunAppendButton.IsEnabled = false;
@@ -626,11 +645,11 @@ namespace sumi
 
         private void StartAiTaskGen()
         {
-            if (string.IsNullOrWhiteSpace(MemoStorage.AiApiKey))
+            if (GetAiConfigurationError() is string configurationError)
             {
                 AiTaskGenDialogStatusText.Text = "エラー";
                 _aiTaskGenPreviewItems.Clear();
-                _aiTaskGenPreviewItems.Add(new TaskPreviewItem { Title = "【設定エラー】APIキーが設定されていません。設定画面で API Key を入力してください。", IsSelected = false });
+                _aiTaskGenPreviewItems.Add(new TaskPreviewItem { Title = configurationError, IsSelected = false });
                 AiTaskGenStopButton.Visibility = Visibility.Collapsed;
                 AiTaskGenConfirmButton.IsEnabled = false;
                 return;
@@ -659,7 +678,8 @@ namespace sumi
             try
             {
                 var accumulatedContent = new StringBuilder();
-                await AiService.StreamChatCompletionAsync(
+                await AiService.StreamTextAsync(
+                    MemoStorage.ActiveAiProvider,
                     MemoStorage.AiApiKey,
                     MemoStorage.AiModelName,
                     chatHistory,

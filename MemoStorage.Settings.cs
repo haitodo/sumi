@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using sumi.Interop;
+using sumi.Services;
 
 namespace sumi
 {
@@ -142,7 +143,7 @@ namespace sumi
         /// </summary>
         public static void LoadSettings()
         {
-            bool legacyApiKeyFound = false;
+            string? legacyApiKey = null;
             try
             {
                 if (File.Exists(SettingsPath))
@@ -230,21 +231,23 @@ namespace sumi
                                 case "IsWordWrap":
                                     if (bool.TryParse(val, out bool ww)) IsWordWrap = ww;
                                     break;
+                                case "AiProvider":
+                                    ActiveAiProvider = val.SequenceEqual(nameof(AiProvider.OpenAI)) ? AiProvider.OpenAI : AiProvider.OpenRouter;
+                                    break;
                                 case "AiApiKeyProtected":
-                                    _protectedApiKey = val.ToString();
-                                    _apiKey = null;
+                                    OpenRouterSettings.ProtectedApiKey = val.ToString();
                                     break;
                                 case "AiApiKey":
-                                    // Legacy plaintext setting. It is read for migration only;
-                                    // all subsequent writes use DPAPI-protected storage.
-                                    if (string.IsNullOrEmpty(AiApiKey))
-                                    {
-                                        string apiKeyStr = val.ToString(); AiApiKey = apiKeyStr;
-                                        legacyApiKeyFound = !string.IsNullOrWhiteSpace(apiKeyStr);
-                                    }
+                                    if (!val.IsEmpty) legacyApiKey = val.ToString();
                                     break;
                                 case "AiModelName":
-                                    AiModelName = val.ToString();
+                                    OpenRouterSettings.ModelName = val.ToString();
+                                    break;
+                                case "OpenAiApiKeyProtected":
+                                    OpenAiSettings.ProtectedApiKey = val.ToString();
+                                    break;
+                                case "OpenAiModelName":
+                                    OpenAiSettings.ModelName = val.ToString();
                                     break;
                                 case "AiTemperature":
                                     if (double.TryParse(val, out double temp) && double.IsFinite(temp)) AiTemperature = Math.Clamp(temp, 0, 2);
@@ -258,16 +261,20 @@ namespace sumi
                             }
                     }
                 }
+
+                if (legacyApiKey != null)
+                {
+                    // 旧形式のキーは OpenRouter 用として読み込み、DPAPI で保護して保存する。
+                    if (string.IsNullOrEmpty(OpenRouterSettings.ApiKey))
+                    {
+                        OpenRouterSettings.ApiKey = legacyApiKey;
+                    }
+                    SaveSettings();
+                }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[LoadSettings Error] {ex.Message}");
-            }
-
-            if (legacyApiKeyFound)
-            {
-                // Rewrite the legacy plaintext key immediately so it is not left on disk.
-                SaveSettings();
             }
         }
 
@@ -310,8 +317,11 @@ namespace sumi
                 sb.AppendLine($"RecentNotesCount={RecentNotesCount}");
                 sb.AppendLine($"ShowDeleteButton={ShowDeleteButton}");
                 sb.AppendLine($"IsWordWrap={IsWordWrap}");
-                sb.AppendLine($"AiApiKeyProtected={_protectedApiKey}");
-                sb.AppendLine($"AiModelName={AiModelName}");
+                sb.AppendLine($"AiProvider={ActiveAiProvider}");
+                sb.AppendLine($"AiApiKeyProtected={OpenRouterSettings.ProtectedApiKey}");
+                sb.AppendLine($"AiModelName={OpenRouterSettings.ModelName}");
+                sb.AppendLine($"OpenAiApiKeyProtected={OpenAiSettings.ProtectedApiKey}");
+                sb.AppendLine($"OpenAiModelName={OpenAiSettings.ModelName}");
                 sb.AppendLine($"AiTemperature={AiTemperature}");
                 sb.AppendLine($"AiMaxTokens={AiMaxTokens}");
                 sb.AppendLine($"AiSystemPrompt={AiSystemPrompt.Replace("\r", "").Replace("\n", "\\n")}");
