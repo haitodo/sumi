@@ -123,8 +123,9 @@ public static partial class MemoStorage
         return new(row.GetString(1), row.GetString(2));
     }
 
+    // 末尾の版を変えると、旧版で保存された RTF に現在のエディタ書式が適用される。
     internal static string EditorTheme => FormattableString.Invariant(
-        $"{FontFamily}|{FontWeight}|{FontSize:R}|{LineSpacing:R}|{ParagraphSpacing:R}");
+        $"{FontFamily}|{FontWeight}|{FontSize:R}|{LineSpacing:R}|{ParagraphSpacing:R}|2");
 
     public static string GetTitleFromContent(string content)
     {

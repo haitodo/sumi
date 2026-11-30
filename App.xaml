@@ -17,7 +17,8 @@
             <SolidColorBrush x:Key="SurfaceBorderBrush" Color="#34383E" />
             <SolidColorBrush x:Key="PrimaryTextBrush" Color="#EDEEF0" />
             <SolidColorBrush x:Key="SecondaryTextBrush" Color="#A4ABB5" />
-            <SolidColorBrush x:Key="MutedTextBrush" Color="#9099A5" />
+            <Color x:Key="MutedTextColor">#9099A5</Color>
+            <SolidColorBrush x:Key="MutedTextBrush" Color="{StaticResource MutedTextColor}" />
             <SolidColorBrush x:Key="NavigationAccentBrush" Color="#8AB8F5" />
             <Style x:Key="SectionLabelStyle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="11" />

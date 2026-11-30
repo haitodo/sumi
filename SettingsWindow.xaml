@@ -169,13 +169,13 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="6" Margin="0,0,12,0">
                                     <TextBlock Text="Font Size" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" />
-                                    <TextBlock Text="文字のサイズを設定します。" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="本文の文字サイズ（pt）を設定します。" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <Button x:Name="FontSizeDecreaseButton" Content="&#xE108;" FontFamily="Segoe Fluent Icons" Width="32" Height="32" FontSize="10" Click="FontSizeDecreaseButton_Click" Background="#252525" BorderBrush="#333333" BorderThickness="1" CornerRadius="4"/>
                                     <Slider x:Name="FontSizeSlider" Minimum="10" Maximum="36" StepFrequency="0.5" Width="120" ValueChanged="FontSizeSlider_ValueChanged" VerticalAlignment="Center" />
                                     <Button x:Name="FontSizeIncreaseButton" Content="&#xE109;" FontFamily="Segoe Fluent Icons" Width="32" Height="32" FontSize="10" Click="FontSizeIncreaseButton_Click" Background="#252525" BorderBrush="#333333" BorderThickness="1" CornerRadius="4"/>
-                                    <TextBlock x:Name="FontSizeValueText" Text="14.0" FontSize="13" Foreground="#cccccc" Width="32" TextAlignment="Right" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="FontSizeValueText" FontSize="13" Foreground="#cccccc" Width="32" TextAlignment="Right" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Grid>
 
@@ -187,7 +187,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="6" Margin="0,0,12,0">
                                     <TextBlock Text="Line Spacing" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" />
-                                    <TextBlock Text="行間を設定します。" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="折り返しや Shift+Enter で改行した行同士の間隔を設定します。" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1" x:Name="LineSpacingComboBox" 
                                           Width="160" Height="32"
@@ -211,7 +211,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="6" Margin="0,0,12,0">
                                     <TextBlock Text="Paragraph Spacing" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" />
-                                    <TextBlock Text="段落後のスペースを設定します。" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="Enter で作る段落同士の余白（pt）を設定します。" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1" x:Name="ParagraphSpacingComboBox" 
                                           Width="160" Height="32"

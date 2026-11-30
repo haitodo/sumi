@@ -1564,8 +1564,7 @@
                             VerticalAlignment="Stretch"
                             BorderThickness="0"
                             Padding="28,24,28,24"
-                            FontSize="14"
-                            FontFamily="Noto Sans JP, Yu Gothic UI"
+                            PlaceholderText="ここに入力してください..."
                             IsSpellCheckEnabled="False"
                             IsTextPredictionEnabled="False"
                             ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -1582,6 +1581,9 @@
                             </RichEditBox.ContextFlyout>
 
                             <RichEditBox.Resources>
+                                <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{StaticResource MutedTextColor}" />
+                                <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="{StaticResource MutedTextColor}" />
+                                <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="{StaticResource MutedTextColor}" />
                                 <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
                                 <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
@@ -1593,17 +1595,6 @@
                             </RichEditBox.Resources>
                         </RichEditBox>
                         
-                        <TextBlock
-                            x:Name="PlaceholderTextBlock"
-                            Text="ここに入力してください..."
-                            Foreground="{StaticResource MutedTextBrush}"
-                            FontSize="14"
-                            FontFamily="Noto Sans JP, Yu Gothic UI"
-                            Padding="28,24,28,24"
-                            IsHitTestVisible="False"
-                            VerticalAlignment="Top"
-                            HorizontalAlignment="Left" />
-
                         <!-- 検索置換パネル: Popup は ShouldConstrainToRootBounds=False 時に別 HWND になり
                              IME が動作しないため、Canvas + Border でフローティング実装する -->
                         <Canvas x:Name="FindReplaceCanvas"

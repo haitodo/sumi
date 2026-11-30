@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -10,149 +11,101 @@ namespace sumi
 {
     public sealed partial class MainView : UserControl, IDisposable
     {
-        /// <param name="preserveFormatting">
-        /// true の場合、RTF 読み込み直後に呼ばれるケース向けに、個々の文字サイズ・ウェイトの上書きをスキップする。
-        /// </param>
-        /// <param name="isPlainText">
-        /// true の場合、プレーンテキストとして全体に一括適用し、重い UpdateRangeWeight をスキップします。
-        /// </param>
-        private void ApplyGlobalThemeToEditor(bool preserveFormatting = false, bool isPlainText = false)
+        private const double DipsPerPoint = 96.0 / 72.0;
+
+        internal void ApplyEditorSettings()
         {
-            if (MemoTextBox == null) return;
+            var fontSize = MemoStorage.FontSize * DipsPerPoint;
+            var fontWeight = GetFontWeight(MemoStorage.FontWeight);
+            string fontFamily = MemoStorage.FontFamily;
+            float previousSize = (float)(MemoTextBox.FontSize / DipsPerPoint);
+            ushort previousWeight = MemoTextBox.FontWeight.Weight;
+            bool weightChanged = previousWeight != fontWeight.Weight;
+            bool sizeChanged = Math.Abs(MemoTextBox.FontSize - fontSize) > 0.001;
+            bool familyChanged = MemoTextBox.FontFamily.Source != fontFamily;
 
-            var doc = MemoTextBox.Document;
-            doc.BatchDisplayUpdates();
-            try
+            if (!_isInitializing)
             {
-                // 【修正 1】SetDefaultCharacterFormat はRTFの装飾を破壊するため、必ず !preserveFormatting の中でのみ実行します
-                if (!preserveFormatting)
+                var doc = MemoTextBox.Document;
+                doc.BatchDisplayUpdates();
+                try
                 {
-                    var defaultFormat = doc.GetDefaultCharacterFormat();
-                    if (defaultFormat != null)
-                    {
-                        defaultFormat.Name = MemoStorage.FontFamily;
-                        defaultFormat.Size = (float)MemoStorage.FontSize;
-                        defaultFormat.Weight = GetDefaultFontWeight();
-                        doc.SetDefaultCharacterFormat(defaultFormat);
-                    }
+                    int end = doc.GetRange(0, int.MaxValue).EndPosition;
+                    if (sizeChanged || familyChanged) ApplyDefaultFontToNonHeadingRuns(doc, 0, end, previousSize);
+                    if (weightChanged) UpdateRangeWeight(doc, 0, end, previousWeight, fontWeight.Weight);
+                    ApplyParagraphSpacing(doc, 0, end);
                 }
-
-                var range = doc.GetRange(0, int.MaxValue);
-
-                if (!preserveFormatting)
+                finally
                 {
-                    if (isPlainText)
-                    {
-                        range.CharacterFormat.Name = MemoStorage.FontFamily;
-                        range.CharacterFormat.Size = (float)MemoStorage.FontSize;
-                    }
-                    else
-                    {
-                        // 通常文字だけを既定値へ戻し、H1/H2 のサイズは維持する。
-                        ApplyDefaultFontToNonHeadingRuns(doc, 0, range.Length);
-                    }
-
-                    ushort defaultWeight = GetDefaultFontWeight();
-                    ushort boldWeight = GetBoldFontWeight();
-
-                    if (isPlainText)
-                    {
-                        range.CharacterFormat.Weight = defaultWeight;
-                    }
-                    else
-                    {
-                        UpdateRangeWeight(doc, 0, range.Length, defaultWeight, boldWeight);
-                    }
-
-                    var selection = doc.Selection;
-                    if (selection != null)
-                    {
-                        var selBold = selection.CharacterFormat.Bold;
-                        var selSize = selection.CharacterFormat.Size;
-                        var selWeight = selection.CharacterFormat.Weight;
-
-                        bool isBoldOrHeading = (selBold == FormatEffect.On || selSize == 24 || selSize == 18);
-                        ushort targetWeight = isBoldOrHeading ? boldWeight : defaultWeight;
-                        if (selWeight != targetWeight)
-                        {
-                            selection.CharacterFormat.Weight = targetWeight;
-                        }
-                    }
-                }
-                else
-                {
-                    // RTFの太字・色・下線などは残しつつ、通常文字のフォントだけを補正する。
-                    // 以前は末尾の1文字しか補正していなかったため、RTF内の小さい文字が残っていた。
-                    ApplyDefaultFontToNonHeadingRuns(doc, 0, range.Length);
-                }
-
-                float lineSpacing = (float)MemoStorage.LineSpacing;
-                if (lineSpacing < 1.0f)
-                {
-                    // 文書全体の行間を一括で固定値に設定すると、H1やH2の段落で文字が押し潰されて重なってしまいます。
-                    // 段落をループ処理し、それぞれのフォントサイズに基づいた適切な Exactly 行高を個別に適用します。
-                    var paraRange = doc.GetRange(0, 0);
-                    while (true)
-                    {
-                        paraRange.Expand(TextRangeUnit.Paragraph);
-                        ApplyParagraphTheme(paraRange, lineSpacing);
-
-                        int moved = paraRange.Move(TextRangeUnit.Paragraph, 1);
-                        if (moved <= 0) break;
-                    }
-                }
-                else
-                {
-                    range.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
-                    range.ParagraphFormat.SpaceBefore = 0.0f;
-                    range.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
+                    doc.ApplyDisplayUpdates();
                 }
             }
-            finally
+
+            if (familyChanged) MemoTextBox.FontFamily = new FontFamily(fontFamily);
+            if (sizeChanged) MemoTextBox.FontSize = fontSize;
+            if (weightChanged) MemoTextBox.FontWeight = fontWeight;
+
+            if (_isInitializing)
             {
-                doc.ApplyDisplayUpdates();
-            }
-        }
-
-        private void ApplyParagraphTheme(ITextRange paraRange, float lineSpacing)
-        {
-            if (lineSpacing < 1.0f)
-            {
-                float paraFontSize = paraRange.CharacterFormat.Size;
-
-                // サイズが混在して NaN になる場合、段落の先頭のサイズを取得する
-                if (float.IsNaN(paraFontSize) || paraFontSize <= 0)
-                {
-                    var temp = paraRange.GetClone();
-                    temp.Collapse(true);
-                    paraFontSize = temp.CharacterFormat.Size;
-
-                    if (float.IsNaN(paraFontSize) || paraFontSize <= 0)
-                    {
-                        paraFontSize = (float)MemoStorage.FontSize;
-                    }
-                }
-
-                if (IsHeadingFontSize(paraFontSize))
-                {
-                    paraRange.ParagraphFormat.SpaceBefore = 0.0f;
-                    paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
-                }
-                else
-                {
-                    paraRange.ParagraphFormat.SpaceBefore = 4.5f;
-                    paraRange.ParagraphFormat.SpaceAfter = 1.5f;
-                }
-
-                float exactLineHeight = (float)(paraFontSize * 1.5f * lineSpacing);
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
+                MemoTextBox.TextWrapping = MemoStorage.IsWordWrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                WordWrapButton.IsChecked = MemoStorage.IsWordWrap;
             }
             else
             {
-                paraRange.ParagraphFormat.SpaceBefore = 0.0f;
-                paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
+                ApplyFontToCaret(MemoTextBox.Document);
+                UpdateFormatButtonStates();
             }
+        }
+
+        private static void ApplyParagraphSpacing(RichEditTextDocument doc, int start, int end, float insertionFontSize = 0)
+        {
+            float lineSpacing = (float)MemoStorage.LineSpacing;
+            float paragraphSpacing = (float)MemoStorage.ParagraphSpacing;
+            var paragraph = doc.GetRange(start, start);
+
+            while (true)
+            {
+                paragraph.Expand(TextRangeUnit.HardParagraph);
+                var format = paragraph.ParagraphFormat;
+                if (lineSpacing < 1.0f)
+                {
+                    float fontSize = Math.Max(GetLargestFontSize(paragraph, doc), insertionFontSize);
+                    format.SetLineSpacing(LineSpacingRule.Exactly, fontSize * 1.5f * lineSpacing);
+                    // 既定の段落余白 6 pt と同じ前 4.5 pt・後 1.5 pt の配分を使う。
+                    format.SpaceBefore = paragraphSpacing * 0.75f;
+                    format.SpaceAfter = paragraphSpacing * 0.25f;
+                }
+                else
+                {
+                    format.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
+                    format.SpaceBefore = 0.0f;
+                    format.SpaceAfter = paragraphSpacing;
+                }
+
+                int previousStart = paragraph.StartPosition;
+                if (paragraph.EndPosition > end || paragraph.Move(TextRangeUnit.HardParagraph, 1) <= 0 ||
+                    paragraph.StartPosition <= previousStart) break;
+            }
+        }
+
+        private static float GetLargestFontSize(ITextRange paragraph, RichEditTextDocument doc)
+        {
+            float size = paragraph.CharacterFormat.Size;
+            if (float.IsFinite(size) && size > 0) return size;
+
+            // 同じ段落に見出しと本文が混在しても、固定行高で大きい文字が重ならないようにする。
+            float largest = (float)MemoStorage.FontSize;
+            int end = paragraph.EndPosition;
+            var run = doc.GetRange(paragraph.StartPosition, paragraph.StartPosition);
+            while (run.StartPosition < end && run.MoveEnd(TextRangeUnit.CharacterFormat, 1) > 0)
+            {
+                run.EndPosition = Math.Min(run.EndPosition, end);
+                size = run.CharacterFormat.Size;
+                if (float.IsFinite(size)) largest = Math.Max(largest, size);
+                if (run.EndPosition <= run.StartPosition) break;
+                run.Collapse(false);
+            }
+            return largest;
         }
 
         private void ApplyEditorThemeToRange(int start, int end)
@@ -170,22 +123,13 @@ namespace sumi
             {
                 if (end > start)
                 {
-                    ApplyDefaultFontToNonHeadingRuns(doc, start, end);
-                    UpdateRangeWeight(doc, start, end, GetDefaultFontWeight(), GetBoldFontWeight());
+                    ApplyDefaultFontToNonHeadingRuns(doc, start, end, (float)MemoStorage.FontSize);
+                    ushort bodyWeight = GetDefaultFontWeight();
+                    UpdateRangeWeight(doc, start, end, bodyWeight, bodyWeight);
                 }
 
-                float lineSpacing = (float)MemoStorage.LineSpacing;
-                var paraRange = doc.GetRange(start, start);
-                while (true)
-                {
-                    paraRange.Expand(TextRangeUnit.Paragraph);
-                    ApplyParagraphTheme(paraRange, lineSpacing);
-
-                    if (paraRange.EndPosition > end) break;
-                    int prevStart = paraRange.StartPosition;
-                    int moved = paraRange.Move(TextRangeUnit.Paragraph, 1);
-                    if (moved <= 0 || paraRange.StartPosition <= prevStart) break;
-                }
+                ApplyParagraphSpacing(doc, start, end);
+                ApplyFontToCaret(doc);
             }
             finally
             {
@@ -197,7 +141,7 @@ namespace sumi
         /// 見出し以外の文字範囲を現在のエディタ既定フォントへそろえます。
         /// RTF由来の装飾（太字、色、下線など）は変更しません。
         /// </summary>
-        private void ApplyDefaultFontToNonHeadingRuns(RichEditTextDocument doc, int start, int end)
+        private static void ApplyDefaultFontToNonHeadingRuns(RichEditTextDocument doc, int start, int end, float previousBodySize)
         {
             if (start >= end) return;
 
@@ -209,15 +153,15 @@ namespace sumi
                 var (currentStart, currentEnd) = rangesToProcess.Pop();
                 if (currentStart >= currentEnd) continue;
 
-                var range = doc.GetRange(currentStart, currentEnd);
-                float size = range.CharacterFormat.Size;
+                var format = doc.GetRange(currentStart, currentEnd).CharacterFormat;
+                float size = format.Size;
 
                 if (!float.IsNaN(size) && size > 0)
                 {
-                    range.CharacterFormat.Name = MemoStorage.FontFamily;
-                    if (!IsHeadingFontSize(size))
+                    if (format.Name != MemoStorage.FontFamily) format.Name = MemoStorage.FontFamily;
+                    if (size != (float)MemoStorage.FontSize && !IsHeadingFontSize(size, previousBodySize))
                     {
-                        range.CharacterFormat.Size = (float)MemoStorage.FontSize;
+                        format.Size = (float)MemoStorage.FontSize;
                     }
                     continue;
                 }
@@ -225,8 +169,8 @@ namespace sumi
                 // サイズが混在する範囲は分割して、見出しと通常文字を個別に判定する。
                 if (currentEnd - currentStart <= 1)
                 {
-                    range.CharacterFormat.Name = MemoStorage.FontFamily;
-                    range.CharacterFormat.Size = (float)MemoStorage.FontSize;
+                    format.Name = MemoStorage.FontFamily;
+                    format.Size = (float)MemoStorage.FontSize;
                     continue;
                 }
 
@@ -234,33 +178,31 @@ namespace sumi
                 rangesToProcess.Push((middle, currentEnd));
                 rangesToProcess.Push((currentStart, middle));
             }
-
-            // 貼り付けやRTF読み込み直後の次の入力が、小さい書式を引き継がないようにする。
-            var selection = doc.Selection;
-            if (selection != null)
-            {
-                var caretRange = doc.GetRange(selection.StartPosition, selection.StartPosition);
-                float caretSize = caretRange.CharacterFormat.Size;
-                if (float.IsNaN(caretSize) || !IsHeadingFontSize(caretSize))
-                {
-                    caretRange.CharacterFormat.Name = MemoStorage.FontFamily;
-                    caretRange.CharacterFormat.Size = (float)MemoStorage.FontSize;
-                }
-            }
         }
 
-        private bool IsHeadingFontSize(float size)
+        private static void ApplyFontToCaret(RichEditTextDocument doc)
+        {
+            var selection = doc.Selection;
+            if (selection == null || selection.StartPosition != selection.EndPosition) return;
+
+            var format = selection.CharacterFormat;
+            if (format.Name != MemoStorage.FontFamily) format.Name = MemoStorage.FontFamily;
+            if (!IsHeadingFontSize(format.Size, (float)MemoStorage.FontSize) && format.Size != (float)MemoStorage.FontSize)
+                format.Size = (float)MemoStorage.FontSize;
+        }
+
+        private static bool IsHeadingFontSize(float size, float bodySize)
         {
             // 既定サイズを18/24に設定している場合、そのサイズの通常文字を見出し扱いしない。
-            if (Math.Abs(size - (float)MemoStorage.FontSize) < 0.01f) return false;
-            return Math.Abs(size - 18.0f) < 0.01f || Math.Abs(size - 24.0f) < 0.01f;
+            return size != bodySize && (size == 18.0f || size == 24.0f);
         }
 
-        private void UpdateRangeWeight(RichEditTextDocument doc, int start, int end, ushort defaultWeight, ushort boldWeight)
+        private static void UpdateRangeWeight(RichEditTextDocument doc, int start, int end, ushort previousBodyWeight, ushort bodyWeight)
         {
             if (start >= end) return;
 
-            // Stackによるループ構造に置き換え、コールスタック枯渇（StackOverflowException）を防ぎます
+            ushort previousBoldWeight = GetBoldFontWeight(previousBodyWeight);
+            ushort boldWeight = GetBoldFontWeight(bodyWeight);
             var rangesToProcess = new Stack<(int Start, int End)>();
             rangesToProcess.Push((start, end));
 
@@ -269,40 +211,23 @@ namespace sumi
                 var (currentStart, currentEnd) = rangesToProcess.Pop();
                 if (currentStart >= currentEnd) continue;
 
-                var range = doc.GetRange(currentStart, currentEnd);
-                var bold = range.CharacterFormat.Bold;
-                var size = range.CharacterFormat.Size;
-                var weight = range.CharacterFormat.Weight;
+                var format = doc.GetRange(currentStart, currentEnd).CharacterFormat;
+                var bold = format.Bold;
+                var size = format.Size;
+                var weight = format.Weight;
 
-                // 範囲内の太字、サイズ、ウェイトが均一であれば一括で更新
-                if (bold != FormatEffect.Toggle &&
-                    !float.IsNaN(size) &&
-                    size > 0 &&
-                    weight != 0)
+                // 均一な範囲は一括で更新する。混在時は書式を判別できる範囲まで分割する。
+                if ((bold != FormatEffect.Toggle && float.IsFinite(size) && size > 0 && weight > 0) ||
+                    currentEnd - currentStart == 1)
                 {
-                    bool isBoldOrHeading = (bold == FormatEffect.On || size == 24 || size == 18);
-                    ushort targetWeight = isBoldOrHeading ? boldWeight : defaultWeight;
-
-                    if (weight != targetWeight)
-                    {
-                        range.CharacterFormat.Weight = targetWeight;
-                    }
+                    bool isEmphasized = weight >= previousBoldWeight ||
+                        (bold == FormatEffect.On && previousBodyWeight < FontWeights.Bold.Weight) ||
+                        IsHeadingFontSize(size, (float)MemoStorage.FontSize);
+                    ushort targetWeight = isEmphasized ? boldWeight : bodyWeight;
+                    if (weight != targetWeight) format.Weight = targetWeight;
                 }
                 else
                 {
-                    // 範囲の長さが1文字以下の場合は、これ以上分割できないためここで直接更新
-                    if (currentEnd - currentStart <= 1)
-                    {
-                        bool isBoldOrHeading = (bold == FormatEffect.On || size == 24 || size == 18);
-                        ushort targetWeight = isBoldOrHeading ? boldWeight : defaultWeight;
-                        if (weight != targetWeight)
-                        {
-                            range.CharacterFormat.Weight = targetWeight;
-                        }
-                        continue;
-                    }
-
-                    // 均一でない場合は半分に分割してスタックに積み直す（非再帰化）
                     int mid = currentStart + (currentEnd - currentStart) / 2;
                     rangesToProcess.Push((mid, currentEnd));
                     rangesToProcess.Push((currentStart, mid));
@@ -334,9 +259,10 @@ namespace sumi
                 : FormatEffect.Off;
         }
 
-        private ushort GetBoldFontWeight()
+        private ushort GetBoldFontWeight() => GetBoldFontWeight(GetDefaultFontWeight());
+
+        private static ushort GetBoldFontWeight(ushort defaultWeight)
         {
-            var defaultWeight = GetDefaultFontWeight();
             if (defaultWeight == FontWeights.Light.Weight)
                 return FontWeights.Medium.Weight;
             if (defaultWeight == FontWeights.Normal.Weight)
@@ -762,7 +688,7 @@ namespace sumi
 
             bool hadEmptySelection = selection.StartPosition == selection.EndPosition;
             var paraRange = doc.GetRange(selection.StartPosition, selection.EndPosition);
-            paraRange.Expand(TextRangeUnit.Paragraph);
+            paraRange.Expand(TextRangeUnit.HardParagraph);
 
             ITextRange charTargetRange = selection;
             if (hadEmptySelection)
@@ -799,28 +725,9 @@ namespace sumi
             charTargetRange.CharacterFormat.Bold = boldEffect;
             charTargetRange.CharacterFormat.Weight = targetWeight;
 
-            float lineSpacing = (float)MemoStorage.LineSpacing;
-            if (lineSpacing < 1.0f)
-            {
-                float exactLineHeight = (float)(targetSize * 1.5f * lineSpacing);
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
-                if (applyHeading)
-                {
-                    paraRange.ParagraphFormat.SpaceBefore = 0.0f;
-                    paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
-                }
-                else
-                {
-                    paraRange.ParagraphFormat.SpaceBefore = 4.5f;
-                    paraRange.ParagraphFormat.SpaceAfter = 1.5f;
-                }
-            }
-            else
-            {
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
-                paraRange.ParagraphFormat.SpaceBefore = 0.0f;
-                paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
-            }
+            int start = charTargetRange.StartPosition;
+            float insertionFontSize = hadEmptySelection && charTargetRange == selection ? targetSize : 0;
+            ApplyParagraphSpacing(doc, start, Math.Max(start, charTargetRange.EndPosition - 1), insertionFontSize);
 
             selection.SetRange(savedSelection.StartPosition, savedSelection.EndPosition);
 
@@ -877,26 +784,8 @@ namespace sumi
             format.Size = (float)MemoStorage.FontSize;
 
             selection.ParagraphFormat.ListType = MarkerType.None;
-
-            // 3. 選択範囲が含まれる段落全体を特定し、行高をデフォルトにリセット
-            var paraRange = MemoTextBox.Document.GetRange(selection.StartPosition, selection.EndPosition);
-            paraRange.Expand(TextRangeUnit.Paragraph);
-
-            float lineSpacing = (float)MemoStorage.LineSpacing;
-            if (lineSpacing < 1.0f)
-            {
-                paraRange.ParagraphFormat.SpaceBefore = 4.5f;
-                paraRange.ParagraphFormat.SpaceAfter = 1.5f;
-                float exactLineHeight = (float)(MemoStorage.FontSize * 1.5f * lineSpacing);
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Exactly, exactLineHeight);
-            }
-            else
-            {
-                paraRange.ParagraphFormat.SpaceBefore = 0.0f;
-                paraRange.ParagraphFormat.SpaceAfter = (float)MemoStorage.ParagraphSpacing;
-                paraRange.ParagraphFormat.SetLineSpacing(LineSpacingRule.Multiple, lineSpacing);
-            }
-            paraRange.ParagraphFormat.ListType = MarkerType.None;
+            int start = selection.StartPosition;
+            ApplyParagraphSpacing(MemoTextBox.Document, start, Math.Max(start, selection.EndPosition - 1));
 
             // 4. 選択範囲（カーソル位置）を正確に復元
             selection.SetRange(savedSelection.StartPosition, savedSelection.EndPosition);
@@ -1083,40 +972,70 @@ namespace sumi
             MemoTextBox.Focus(FocusState.Programmatic);
             int end = MemoStorage.CurrentNote.CharCount;
             MemoTextBox.Document.Selection.SetRange(end, end);
+            ApplyFontToCaret(MemoTextBox.Document);
             UpdateFormatButtonStates();
         }
 
         private void DisplayDocument(StoredDocument document)
         {
             var note = MemoStorage.CurrentNote;
+            var doc = MemoTextBox.Document;
             _isRestoring = true;
+            doc.BatchDisplayUpdates();
             try
             {
                 if (document.Rtf.StartsWith("{\\rtf1", StringComparison.Ordinal))
                 {
-                    MemoTextBox.Document.SetText(TextSetOptions.FormatRtf, document.Rtf);
-                    // Sumi's saved RTF already includes character and paragraph formatting.
+                    doc.SetText(TextSetOptions.FormatRtf, document.Rtf);
+                    // 現行の設定と書式で保存した RTF はそのまま描画できる。
                     if (document.Theme != MemoStorage.EditorTheme)
-                        ApplyGlobalThemeToEditor(preserveFormatting: true);
+                    {
+                        int end = doc.GetRange(0, int.MaxValue).EndPosition;
+                        var savedTheme = document.Theme.Split('|');
+                        float bodySize = savedTheme.Length >= 3 && float.TryParse(savedTheme[2],
+                            CultureInfo.InvariantCulture, out float savedSize) && float.IsFinite(savedSize)
+                            ? savedSize : (float)MemoStorage.FontSize;
+                        ApplyDefaultFontToNonHeadingRuns(doc, 0, end, bodySize);
+                        if (savedTheme.Length >= 3 && savedTheme[1] != MemoStorage.FontWeight)
+                            UpdateRangeWeight(doc, 0, end, GetFontWeight(savedTheme[1]).Weight, GetDefaultFontWeight());
+                        ApplyParagraphSpacing(doc, 0, end);
+                    }
                 }
                 else
                 {
-                    MemoTextBox.Document.SetText(TextSetOptions.None, note.Content);
-                    ApplyGlobalThemeToEditor(isPlainText: true);
+                    LoadPlainText(doc, note.Content);
                 }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[Restore document] {ex.Message}");
-                MemoTextBox.Document.SetText(TextSetOptions.None, note.Content);
-                ApplyGlobalThemeToEditor(isPlainText: true);
+                LoadPlainText(doc, note.Content);
             }
-            finally { _isRestoring = false; }
+            finally
+            {
+                doc.ApplyDisplayUpdates();
+                _isRestoring = false;
+            }
 
+            ApplyFontToCaret(doc);
             TitleTextBlock.Text = note.Title;
-            PlaceholderTextBlock.Visibility = VisibleWhen(note.CharCount == 0);
             UpdateCharCount(note.CharCount);
             UpdateHeaderTags();
+        }
+
+        private void LoadPlainText(RichEditTextDocument doc, string text)
+        {
+            doc.SetText(TextSetOptions.None, string.Empty);
+            var format = doc.GetDefaultCharacterFormat();
+            format.Name = MemoStorage.FontFamily;
+            format.Size = (float)MemoStorage.FontSize;
+            format.Bold = GetDefaultBoldEffect();
+            format.Weight = GetDefaultFontWeight();
+            doc.SetDefaultCharacterFormat(format);
+            doc.SetText(TextSetOptions.None, text);
+            var range = doc.GetRange(0, int.MaxValue);
+            range.CharacterFormat.SetClone(format);
+            ApplyParagraphSpacing(doc, 0, range.EndPosition);
         }
 
         private void MemoTextBox_Unloaded(object sender, RoutedEventArgs e)

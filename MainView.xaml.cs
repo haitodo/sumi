@@ -216,6 +216,7 @@ namespace sumi
         {
             RestoreWindowPlacement();
             _startupDocument = document;
+            ApplyEditorSettings();
             ApplySettings();
             if (MemoTextBox.IsLoaded) RestoreStartupEditor();
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
@@ -226,30 +227,6 @@ namespace sumi
 
         public void ApplySettings()
         {
-            if (MemoTextBox == null || PlaceholderTextBlock == null) return;
-
-            var font = new Microsoft.UI.Xaml.Media.FontFamily(MemoStorage.FontFamily);
-            MemoTextBox.FontFamily = font;
-            PlaceholderTextBlock.FontFamily = font;
-
-            MemoTextBox.FontSize = MemoStorage.FontSize;
-            PlaceholderTextBlock.FontSize = MemoStorage.FontSize;
-
-            var fw = GetFontWeight(MemoStorage.FontWeight);
-            MemoTextBox.FontWeight = fw;
-            PlaceholderTextBlock.FontWeight = fw;
-
-            MemoTextBox.TextWrapping = MemoStorage.IsWordWrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
-            if (WordWrapButton != null)
-            {
-                WordWrapButton.IsChecked = MemoStorage.IsWordWrap;
-            }
-
-            if (!_isInitializing)
-            {
-                ApplyGlobalThemeToEditor();
-            }
-
             double currentOpacity = MemoStorage.Opacity / 100.0;
             if (RootGrid != null && RootGrid.Background is Microsoft.UI.Xaml.Media.SolidColorBrush brush)
             {

@@ -759,11 +759,6 @@ namespace sumi
                 return;
             }
 
-            if (PlaceholderTextBlock != null)
-            {
-                PlaceholderTextBlock.Visibility = string.IsNullOrEmpty(plainText) ? Visibility.Visible : Visibility.Collapsed;
-            }
-
             _isDirty = true;
             _revision++;
             _scheduler.Schedule(); // RTF生成と保存はスケジューラーに任せる

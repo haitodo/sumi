@@ -159,7 +159,7 @@ namespace sumi
                 else
                 {
                     ParagraphSpacingComboBox.SelectedItem = null;
-                    ParagraphSpacingComboBox.Text = ((int)currentPS).ToString();
+                    ParagraphSpacingComboBox.Text = currentPS.ToString("0.##");
                 }
 
                 // ウィンドウ
@@ -239,7 +239,7 @@ namespace sumi
             if (FontComboBox.SelectedItem is string font)
             {
                 MemoStorage.FontFamily = font;
-                MainView.Instance?.ApplySettings();
+                MainView.Instance?.ApplyEditorSettings();
                 MainView.Instance?.QueueSaveSettings();
             }
         }
@@ -250,7 +250,7 @@ namespace sumi
             if (FontWeightComboBox.SelectedItem is string weight)
             {
                 MemoStorage.FontWeight = weight;
-                MainView.Instance?.ApplySettings();
+                MainView.Instance?.ApplyEditorSettings();
                 MainView.Instance?.QueueSaveSettings();
             }
         }
@@ -264,7 +264,7 @@ namespace sumi
                 FontSizeValueText.Text = size.ToString("0.0");
             }
             MemoStorage.FontSize = size;
-            MainView.Instance?.ApplySettings();
+            MainView.Instance?.ApplyEditorSettings();
             MainView.Instance?.QueueSaveSettings();
         }
 
@@ -284,7 +284,7 @@ namespace sumi
             if (LineSpacingComboBox.SelectedItem is string val && double.TryParse(val, out double ls))
             {
                 MemoStorage.LineSpacing = ls;
-                MainView.Instance?.ApplySettings();
+                MainView.Instance?.ApplyEditorSettings();
                 MainView.Instance?.QueueSaveSettings();
             }
         }
@@ -293,7 +293,7 @@ namespace sumi
         {
             if (double.TryParse(LineSpacingComboBox.Text, out double ls))
             {
-                if (ls < 0.5 || ls > 3.0)
+                if (!double.IsFinite(ls) || ls < 0.5 || ls > 4.0)
                 {
                     RestoreLineSpacingComboBoxSelection();
                     return;
@@ -301,7 +301,7 @@ namespace sumi
                 if (Math.Abs(MemoStorage.LineSpacing - ls) > 0.01)
                 {
                     MemoStorage.LineSpacing = ls;
-                    MainView.Instance?.ApplySettings();
+                    MainView.Instance?.ApplyEditorSettings();
                     MainView.Instance?.QueueSaveSettings();
                 }
                 
@@ -362,7 +362,7 @@ namespace sumi
             if (ParagraphSpacingComboBox.SelectedItem is string val && double.TryParse(val, out double ps))
             {
                 MemoStorage.ParagraphSpacing = ps;
-                MainView.Instance?.ApplySettings();
+                MainView.Instance?.ApplyEditorSettings();
                 MainView.Instance?.QueueSaveSettings();
             }
         }
@@ -371,7 +371,7 @@ namespace sumi
         {
             if (double.TryParse(ParagraphSpacingComboBox.Text, out double ps))
             {
-                if (ps < 0 || ps > 100)
+                if (!double.IsFinite(ps) || ps < 0 || ps > 100)
                 {
                     RestoreParagraphSpacingComboBoxSelection();
                     return;
@@ -379,7 +379,7 @@ namespace sumi
                 if (Math.Abs(MemoStorage.ParagraphSpacing - ps) > 0.1)
                 {
                     MemoStorage.ParagraphSpacing = ps;
-                    MainView.Instance?.ApplySettings();
+                    MainView.Instance?.ApplyEditorSettings();
                     MainView.Instance?.QueueSaveSettings();
                 }
                 
@@ -394,7 +394,7 @@ namespace sumi
                 else
                 {
                     ParagraphSpacingComboBox.SelectedItem = null;
-                    string targetText = ((int)ps).ToString();
+                    string targetText = ps.ToString("0.##");
                     if (ParagraphSpacingComboBox.Text != targetText)
                     {
                         ParagraphSpacingComboBox.Text = targetText;
@@ -417,7 +417,7 @@ namespace sumi
             }
 
             ParagraphSpacingComboBox.SelectedItem = null;
-            ParagraphSpacingComboBox.Text = ((int)MemoStorage.ParagraphSpacing).ToString();
+            ParagraphSpacingComboBox.Text = MemoStorage.ParagraphSpacing.ToString("0.##");
         }
         #endregion
 
