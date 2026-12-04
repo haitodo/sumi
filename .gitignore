@@ -47,6 +47,7 @@ PackageBackup/
 # Publish output
 publish/
 *.pubxml
+!Properties/PublishProfiles/FolderProfile.pubxml
 PublishScripts/
 
 # Code analysis and tooling
